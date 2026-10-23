@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { QueuedMessagesStrip } from "@/pages/QueuedMessagesStrip";
 import { TranscriptScrollbar } from "@/pages/TranscriptScrollbar";
 import { TurnRail, type Turn } from "@/pages/TurnRail";
-import { attachmentKey, validateAttachments } from "@/lib/attachments";
+import { ATTACHMENT_ACCEPT, attachmentKey, validateAttachments } from "@/lib/attachments";
 import { useSurfaceFrontmost } from "@/hooks/useNativeServerSwitcher";
 import {
   isIOSShell,
@@ -5213,7 +5213,7 @@ export function Composer({
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,application/pdf,text/*,application/json"
+        accept={ATTACHMENT_ACCEPT}
         className="hidden"
         onChange={(e) => {
           if (e.target.files) {

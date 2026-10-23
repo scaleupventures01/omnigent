@@ -118,6 +118,33 @@ const OFFICE_EXTENSIONS = new Set([
   ".odt", ".ods", ".odp", ".rtf",
 ]);
 
+/**
+ * `accept` value for every attachment file picker. The OS file chooser greys
+ * out anything not listed, so Office files and ZIPs must be named here too,
+ * by MIME and by extension (macOS matches on either).
+ */
+export const ATTACHMENT_ACCEPT = [
+  "image/*",
+  "application/pdf",
+  "application/zip",
+  "application/x-zip-compressed",
+  ".zip",
+  "text/*",
+  "application/json",
+  "application/msword",
+  "application/rtf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-excel",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.oasis.opendocument.spreadsheet",
+  "application/vnd.oasis.opendocument.presentation",
+  ...OFFICE_EXTENSIONS,
+  ...TEXT_CODE_EXTENSIONS,
+].join(",");
+
 function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf(".");
   return dot >= 0 ? filename.slice(dot).toLowerCase() : "";
