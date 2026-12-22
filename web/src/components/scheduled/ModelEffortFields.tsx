@@ -2,12 +2,11 @@
 //
 // A deliberately lightweight, scheduled-dialog-local picker rather than the
 // interactive NewChatDialog's 26-prop HarnessConfigModal (which is bound to
-// smart-routing / cost-control / per-turn dynamic model loading — all
+// smart-routing / cost-control / per-turn dynamic model loading, all
 // disproportionate for a saved scheduled task). It reuses the SHARED source of
-// truth for the option lists: CLAUDE_NATIVE_MODELS (the version-agnostic model
-// aliases) and CLAUDE_NATIVE_EFFORTS + the MODEL_SELECT_DEFAULT /
-// EFFORT_SELECT_NONE sentinels from HarnessConfigControls, so the choices never
-// drift from the interactive dialog.
+// truth for the effort list: CLAUDE_NATIVE_EFFORTS plus the MODEL_SELECT_DEFAULT /
+// EFFORT_SELECT_NONE sentinels from HarnessConfigControls. Its model rows are
+// the served model catalog's, the same list every other picker reads.
 //
 // The parent gates rendering on the selected agent's capability
 // (nativeAgentHasCapability(agent, "permissionMode") — the Claude-native flag
@@ -29,8 +28,9 @@ import {
   EFFORT_SELECT_NONE,
   MODEL_SELECT_DEFAULT,
 } from "@/components/HarnessConfigControls";
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { pickerRowText, pickerRows } from "@/lib/modelCatalog";
 import { useHostModelOptions } from "@/hooks/useHosts";
+import { useModelCatalog } from "@/hooks/useModelCatalog";
 
 export function ModelEffortFields({
   model,
@@ -52,19 +52,20 @@ export function ModelEffortFields({
    * open dropdown from dismissing the whole modal. */
   onSelectOpenChange?: (open: boolean) => void;
 }) {
-  // When a host is pinned, use its live-resolved model options (mirrors the
-  // interactive dialog on a connected host). With no host pinned — the common
-  // case, since scheduled tasks resolve a host at fire time — fall back to the
-  // static Claude aliases so the picker is always populated.
+  // The served catalog's rows first. A pinned host adds its live rows that the
+  // catalog does not have, as not tested yet. With no host pinned, the common
+  // case since scheduled tasks resolve a host at fire time, the catalog is the
+  // only source.
+  const { catalog } = useModelCatalog();
   const { data: hostModelOptions } = useHostModelOptions(
     hostId === "" ? null : hostId,
     "claude-native",
     hostId !== "",
   );
-  const modelOptions =
-    hostModelOptions && hostModelOptions.length > 0
-      ? hostModelOptions.map((o) => ({ id: o.id, label: o.displayName ?? o.id }))
-      : CLAUDE_NATIVE_MODELS.map((m) => ({ id: m.id, label: m.label }));
+  const modelOptions = pickerRows(catalog?.providers.claude, hostModelOptions).map((row) => ({
+    id: row.id,
+    label: pickerRowText(row),
+  }));
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 sm:gap-6" data-testid="task-model-effort-row">
