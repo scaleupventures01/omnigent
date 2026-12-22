@@ -175,6 +175,8 @@ export interface PickerRow {
   status: CatalogStatus;
   /** Set when the daily check never tests this row's family, so no note is shown. */
   outsideCheck?: boolean;
+  /** Other ids that run this row's model, such as a tier's bare alias. */
+  aliases?: readonly string[];
 }
 
 /** The leading word of a model id, such as the vendor's name for its models. */
@@ -195,6 +197,35 @@ function isOtherFamily(families: ReadonlySet<string>, id: string): boolean {
     .some((word) => families.has(word));
 }
 
+/** The tier and version a Claude model id names, or null when it is not one. */
+function claudeVersion(model: string): { tier: string; version: [number, number] } | null {
+  const match = CLAUDE_ID.exec(model);
+  if (!match) return null;
+  return {
+    tier: match[1].toLowerCase(),
+    version: [Number(match[2]), Number(match[3] ?? 0)],
+  };
+}
+
+/** The row on the newest version of a Claude tier; `major` limits it to one generation. */
+function newestOfTier<T extends NamedRow>(
+  rows: readonly T[],
+  tier: string,
+  major: number | null = null,
+): T | null {
+  let newest: { row: T; version: [number, number] } | null = null;
+  for (const row of rows) {
+    const named = claudeVersion(row.model ?? row.id);
+    if (!named || named.tier !== tier) continue;
+    if (major !== null && named.version[0] !== major) continue;
+    const [a, b] = named.version;
+    if (!newest || a > newest.version[0] || (a === newest.version[0] && b > newest.version[1])) {
+      newest = { row, version: named.version };
+    }
+  }
+  return newest?.row ?? null;
+}
+
 /**
  * The rows one picker shows: the catalog's, then the live list's rows that the
  * catalog does not have. Those are shown as not tested yet, unless they are of
@@ -212,13 +243,41 @@ export function pickerRows(
   const rows: PickerRow[] = [];
   const known = new Set<string>();
   const families = new Set<string>();
+  // The bare aliases of each catalog model: the live list says which model an
+  // alias runs. Without a live list it is the tier's newest, failed or not.
+  const aliases = new Map<string, string[]>();
+  const alias = (model: string, id: string) => {
+    if (id !== model) aliases.set(model, [...(aliases.get(model) ?? []), id]);
+  };
+  const catalogRows = (provider?.models ?? []).filter(
+    (row) => isRecord(row) && typeof row.id === "string",
+  );
+  if (live?.length) {
+    for (const option of live) {
+      if (isRecord(option) && typeof option.id === "string" && text(option.model)) {
+        alias(option.model!, option.id);
+      }
+    }
+  } else {
+    for (const tier of new Set(catalogRows.map((row) => claudeVersion(row.model)?.tier))) {
+      if (!tier || catalogRows.some((row) => row.id === tier)) continue;
+      alias(newestOfTier(catalogRows, tier)!.model, tier);
+    }
+  }
   const add = (row: PickerRow) => {
     rows.push(row);
     known.add(row.id);
     if (row.model) known.add(row.model);
   };
   for (const row of visibleModels(provider)) {
-    add({ id: row.id, model: row.model, label: label(row), status: row.status });
+    const names = aliases.get(row.model)?.filter((name) => name !== row.id);
+    add({
+      id: row.id,
+      model: row.model,
+      label: label(row),
+      status: row.status,
+      ...(names?.length && { aliases: names }),
+    });
   }
   for (const row of provider?.models ?? []) {
     if (isRecord(row) && typeof row.id === "string") {
@@ -250,41 +309,144 @@ export function pickerRowText(row: PickerRow): string {
     : row.label;
 }
 
-/** The row a value names, by its id or by the model it runs. */
-export function findPickerRow(
-  rows: readonly PickerRow[],
+/** What a value is matched against: any picker, catalog or live list row. */
+type NamedRow = Pick<PickerRow, "id" | "aliases"> & { model?: string | null };
+
+/** A model id without its context-window suffix. */
+function withoutSuffix(id: string): string {
+  return id.replace(/\[1m\]$/i, "");
+}
+
+/** A stored model value, or null when it says "no explicit pick". */
+export function savedModel(value: string | null | undefined): string | null {
+  const saved = value?.trim();
+  return !saved || saved === "default" ? null : saved;
+}
+
+/** Whether a row answers to a value as written: its id, its model or one of its aliases. */
+function answersTo(row: NamedRow, value: string): boolean {
+  return row.id === value || row.model === value || (row.aliases?.includes(value) ?? false);
+}
+
+/**
+ * The row a value names.
+ *
+ * An exact id, model or alias first, then the same without a `[1m]` suffix. A
+ * bare tier alias (`<tier>`, or `<tier>_<generation>`) that no row answers to
+ * names the tier's newest row, one that answered before an untested one.
+ */
+export function findPickerRow<T extends NamedRow & { status?: CatalogStatus }>(
+  rows: readonly T[],
   value: string | null | undefined,
-): PickerRow | null {
-  if (!value) return null;
-  return rows.find((row) => row.id === value || row.model === value) ?? null;
+): T | null {
+  const saved = savedModel(value);
+  if (saved === null) return null;
+  const bare = withoutSuffix(saved);
+  const exact =
+    rows.find((row) => row.id === saved) ??
+    rows.find((row) => answersTo(row, saved)) ??
+    rows.find((row) => answersTo(row, bare)) ??
+    rows.find((row) => withoutSuffix(row.id) === bare || withoutSuffix(row.model ?? "") === bare);
+  if (exact) return exact;
+  const alias = /^([a-z]+)(?:_(\d+))?$/i.exec(bare);
+  if (!alias) return null;
+  const tier = alias[1].toLowerCase();
+  const major = alias[2] ? Number(alias[2]) : null;
+  return (
+    newestOfTier(
+      rows.filter((row) => row.status === "ok"),
+      tier,
+      major,
+    ) ?? newestOfTier(rows, tier, major)
+  );
 }
 
 /**
  * Which model a session starts on, and whether the picker must say that a
  * remembered pick is gone.
  *
- * A saved pick that is still listed wins. One that is not listed, or whose
- * model failed, is reported missing and the default is used instead. A default
- * that is not listed is reported too, and the first model that answered is
- * used. With no models at all nothing is reported and nothing is changed: an
- * outage is not a retirement.
+ * A saved pick that is still listed wins, and is sent as it was saved while a
+ * row answers to it as written; otherwise the id of the row it names is sent.
+ * One that is not listed, or whose model failed, is reported missing and the
+ * default is used instead. A default that is not listed is reported too, and
+ * the first model that answered is used. With no models at all nothing is
+ * reported and nothing is changed: an outage is not a retirement.
+ *
+ * @param partial - The live list has not arrived, so a saved pick that is not
+ *   listed yet is kept and not reported.
  */
 export function resolvePick({
   saved,
   defaultModel,
   models,
+  partial = false,
 }: {
   saved: string | null;
   defaultModel: string | null;
   // The rows the picker shows. A live row may not say which model it runs.
-  models: readonly Pick<PickerRow, "id" | "model" | "status">[];
+  models: readonly Pick<PickerRow, "id" | "model" | "status" | "aliases">[];
+  partial?: boolean;
 }): { model: string | null; missing: string | null } {
-  if (models.length === 0) return { model: saved || defaultModel, missing: null };
-  const listed = (value: string) => models.some((row) => row.id === value || row.model === value);
-  const missing = saved || null;
-  if (missing !== null && listed(missing)) return { model: missing, missing: null };
-  if (defaultModel && listed(defaultModel)) return { model: defaultModel, missing };
+  const missing = savedModel(saved);
+  if (models.length === 0) return { model: missing ?? defaultModel, missing: null };
+  const listed = (value: string | null) => {
+    const row = findPickerRow(models, value);
+    return row && value ? (answersTo(row, value) ? value : row.id) : null;
+  };
+  const kept = listed(missing) ?? (partial ? missing : null);
+  if (kept !== null) return { model: kept, missing: null };
   if (!defaultModel) return { model: null, missing };
+  const usual = listed(defaultModel);
+  if (usual !== null) return { model: usual, missing };
   const fallback = models.find((row) => row.status === "ok") ?? models[0];
-  return { model: fallback?.model || fallback?.id || null, missing: defaultModel };
+  return { model: fallback.model || fallback.id || null, missing: defaultModel };
+}
+
+/** Said when a pick is no longer offered: names it and the model that will be used. */
+export function missingPickNotice(
+  { model, missing }: { model: string | null; missing: string | null },
+  rows: readonly PickerRow[],
+): string | null {
+  if (missing === null) return null;
+  const name = findPickerRow(rows, model)?.label ?? model;
+  return name
+    ? `${missing} is no longer offered. This session will use ${name}.`
+    : `${missing} is no longer offered. This session will use the agent's own default model.`;
+}
+
+/** The "no explicit pick" row, naming the model that will be used when one is known. */
+export function defaultModelLabel(row: PickerRow | null): string {
+  return row ? `Default (${row.label})` : "Default";
+}
+
+/**
+ * A Select's options: the rows, then the current value when no row answers to
+ * it, so a value that is kept is never shown as a blank field.
+ */
+export function pickerOptions(
+  rows: readonly PickerRow[],
+  current: string,
+): { id: string; label: string }[] {
+  const options = rows.map((row) => ({ id: row.id, label: pickerRowText(row) }));
+  if (savedModel(current) !== null && findPickerRow(rows, current) === null) {
+    options.push({ id: current, label: modelLabel({ id: current, model: current }) });
+  }
+  return options;
+}
+
+/**
+ * The values a policy's model list offers. The server blocks a model when a
+ * value occurs in the plain id the session reports, so an alias is replaced by
+ * the model it runs, and a route prefix and the `[1m]` suffix are left out.
+ */
+export function policyModelValues(
+  provider: CatalogProvider | undefined,
+  live?: readonly NativeModelOption[] | null,
+): string[] {
+  const values = pickerRows(provider, live).map((row) => {
+    const model = withoutSuffix(row.model ?? row.id);
+    const start = model.toLowerCase().indexOf("claude-");
+    return start > 0 ? model.slice(start) : model;
+  });
+  return [...new Set(values)];
 }
