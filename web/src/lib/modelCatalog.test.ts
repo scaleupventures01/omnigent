@@ -3,7 +3,7 @@
 // the contract fixed in red-web.md.
 
 import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -26,6 +26,29 @@ function glmRow(id: string, status: CatalogModelFixture["status"] = "ok"): Catal
     tested_at: null,
     first_seen: null,
   };
+}
+
+/** The picker's product sources, relative to `web/src`. */
+const PICKER_SOURCES = [
+  "lib/modelCatalog.ts",
+  "lib/claudeNativeModels.ts",
+  "lib/glmModels.ts",
+  "hooks/useModelCatalog.ts",
+  "shell/NewChatDialog.tsx",
+  "pages/ChatPage.tsx",
+  "components/scheduled/ModelEffortFields.tsx",
+];
+
+function sourceFile(source: string): string {
+  // __dirname on purpose: the bundler rewrites `new URL(..., import.meta.url)`.
+  return path.resolve(__dirname, "..", source);
+}
+
+/** A product source with its comments removed, so only code and strings stay. */
+function codeWithoutComments(source: string): string {
+  return readFileSync(sourceFile(source), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
 }
 
 describe("parseModelCatalog", () => {
@@ -130,25 +153,19 @@ describe("modelLabel", () => {
     // The label is read from the live `model` field, so a version that is
     // typed here would go stale the day the provider moves on. Comments are
     // left out of the check; code and strings are not.
-    const sources = [
-      "lib/modelCatalog.ts",
-      "lib/claudeNativeModels.ts",
-      "lib/glmModels.ts",
-      "hooks/useModelCatalog.ts",
+    const typedVersion = /\b(Opus|Sonnet|Haiku|Fable|GLM)\s?\d+(?:\.\d+)?/;
+    // The check reads real files: the three picker sources that exist today
+    // must be found, or the loop below would look at nothing.
+    expect(
+      PICKER_SOURCES.filter((source) => existsSync(sourceFile(source))),
+    ).toEqual(expect.arrayContaining([
       "shell/NewChatDialog.tsx",
       "pages/ChatPage.tsx",
       "components/scheduled/ModelEffortFields.tsx",
-    ];
-    const typedVersion = /\b(Opus|Sonnet|Haiku|Fable|GLM)\s?\d+(?:\.\d+)?/;
-    const offenders: string[] = [];
-    for (const source of sources) {
-      const file = fileURLToPath(new URL(`../${source}`, import.meta.url));
-      if (!existsSync(file)) continue;
-      const code = readFileSync(file, "utf8")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/\/\/.*$/gm, "");
-      if (typedVersion.test(code)) offenders.push(source);
-    }
+    ]));
+    const offenders = PICKER_SOURCES.filter(
+      (source) => existsSync(sourceFile(source)) && typedVersion.test(codeWithoutComments(source)),
+    );
     expect(offenders).toEqual([]);
   });
 
@@ -156,13 +173,12 @@ describe("modelLabel", () => {
     // GLM_MODEL_OPTIONS is gone: the module is deleted, or what is left of it
     // exports nothing by that name. (Read from the source on purpose: an
     // import of a deleted module would fail the whole file.)
-    const file = fileURLToPath(new URL("../lib/glmModels.ts", import.meta.url));
-    if (!existsSync(file)) return;
-    const code = readFileSync(file, "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/.*$/gm, "");
-    expect(code).not.toMatch(/export\s+(?:const|let|var|function)\s+GLM_MODEL_OPTIONS\b/);
-    expect(code).not.toMatch(/\bGLM_MODEL_OPTIONS\b/);
+    if (!existsSync(sourceFile("lib/glmModels.ts"))) return;
+    const code = codeWithoutComments("lib/glmModels.ts");
+    expect({
+      source: "lib/glmModels.ts",
+      stillNamesGLM_MODEL_OPTIONS: /\bGLM_MODEL_OPTIONS\b/.test(code),
+    }).toEqual({ source: "lib/glmModels.ts", stillNamesGLM_MODEL_OPTIONS: false });
   });
 });
 
