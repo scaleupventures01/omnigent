@@ -179,10 +179,14 @@ export interface PickerRow {
  * The rows one picker shows: the catalog's, then the live list's rows that the
  * catalog does not have. Those are shown as not tested yet. A model the catalog
  * marked failed stays hidden even while the live list still offers it.
+ *
+ * @param label - Name shown for each row; `modelLabel` unless a picker has its
+ *   own rule (the Codex picker shows the id).
  */
 export function pickerRows(
   provider: CatalogProvider | undefined,
   live?: readonly NativeModelOption[] | null,
+  label: (row: ModelLabelRow) => string = modelLabel,
 ): PickerRow[] {
   const rows: PickerRow[] = [];
   const known = new Set<string>();
@@ -192,7 +196,7 @@ export function pickerRows(
     if (row.model) known.add(row.model);
   };
   for (const row of visibleModels(provider)) {
-    add({ id: row.id, model: row.model, label: modelLabel(row), status: row.status });
+    add({ id: row.id, model: row.model, label: label(row), status: row.status });
   }
   for (const row of provider?.models ?? []) {
     if (isRecord(row) && typeof row.id === "string") {
@@ -207,7 +211,7 @@ export function pickerRows(
     add({
       id: option.id,
       model,
-      label: modelLabel(option),
+      label: label(option),
       status: provider === undefined ? "ok" : "not_tested",
     });
   }
