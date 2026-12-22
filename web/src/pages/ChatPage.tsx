@@ -102,7 +102,14 @@ import {
 import { getCurrentAuthorId } from "@/lib/identity";
 import { isClaudeNativeAlias } from "@/lib/claudeNativeModels";
 import { codexEffortLevelsForModel, findNativeModelOption } from "@/lib/codexNativeModels";
-import { claudeModelLabel, pickerRowText, pickerRows } from "@/lib/modelCatalog";
+import {
+  claudeModelLabel,
+  findPickerRow,
+  modelLabel as catalogModelLabel,
+  pickerRowText,
+  pickerRows,
+} from "@/lib/modelCatalog";
+import { isGlmAgent } from "@/lib/glmModels";
 import {
   composerAttachmentKey,
   consumePendingInitialPrompt,
@@ -4130,8 +4137,7 @@ function ComposerStatusLine({
   // Hidden on sub-agent sessions. The header's child-session slot owns the
   // back affordance there, mirroring where this badge used to live. HostBadge
   // self-hides when the session isn't host-bound.
-  const showHost =
-    !!conversationId && !isSubAgentSession && statusLineSession?.hostId != null;
+  const showHost = !!conversationId && !isSubAgentSession && statusLineSession?.hostId != null;
   const showPlanMode = !!conversationId && codexPlanMode;
   const showGoal = !!conversationId && goal != null;
   // contextWindow > 0: the SSE path validates it but the snapshot path doesn't, and 0/0 → "NaN%".
@@ -4144,8 +4150,7 @@ function ComposerStatusLine({
   const statuslineUpdated =
     statusline?.updated ??
     (finiteStatusNumber(statusline?.capturedAtMs) ? statusline.capturedAtMs / 1000 : undefined);
-  const stale =
-    !finiteStatusNumber(statuslineUpdated) || now / 1000 - statuslineUpdated > 1800;
+  const stale = !finiteStatusNumber(statuslineUpdated) || now / 1000 - statuslineUpdated > 1800;
   const cashClass = stale
     ? "text-muted-foreground"
     : !finiteStatusNumber(cashValue)
@@ -6065,7 +6070,9 @@ function SessionConfigModal({
 
   // The Select value: the router sentinel when routing is drafted on, else the
   // drafted model, else the "Default" sentinel (no override).
-  const modelValue = draftRoutingOn ? MODEL_SELECT_SMART : (draftModelId ?? MODEL_SELECT_DEFAULT);
+  // A saved alias shows as the row it names.
+  const draftRowId = findPickerRow(modelOptions, draftModelId)?.id ?? draftModelId;
+  const modelValue = draftRoutingOn ? MODEL_SELECT_SMART : (draftRowId ?? MODEL_SELECT_DEFAULT);
 
   const onModelChange = (value: string) => {
     if (value === MODEL_SELECT_SMART) {
@@ -6156,11 +6163,14 @@ function SessionConfigModal({
     // names the model the session is actually on, matching the status label
     // below the composer. Nothing is submitted for an untouched row — `save`
     // re-pins only a changed draft.
-    if (draftModelId === null || catalog.some((option) => option.id === draftModelId)) {
-      return catalog;
+    // The session's current model stays offered after another one is drafted.
+    for (const id of [resolvedModelId, draftModelId]) {
+      if (id === null || findPickerRow(modelOptions, id) !== null) continue;
+      if (catalog.some((option) => option.id === id)) continue;
+      catalog.push({ id, label: id === resolvedModelId ? (modelLabel ?? id) : id });
     }
-    return [...catalog, { id: draftModelId, label: modelLabel ?? draftModelId }];
-  }, [usesServerModelOptions, modelOptions, draftModelId, modelLabel]);
+    return catalog;
+  }, [usesServerModelOptions, modelOptions, resolvedModelId, draftModelId, modelLabel]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -6181,7 +6191,7 @@ function SessionConfigModal({
                 offerSmartRouting={costRoutingEligible}
                 testId="composer-config-model"
                 models={modelSelectOptions}
-                activeModelId={draftModelId}
+                activeModelId={draftRowId}
               />
             </ConfigRow>
           )}
@@ -6454,12 +6464,14 @@ function useResolvedComposerModel(
   const sessionModelOverride = useChatStore((s) => s.sessionModelOverride);
   const llmModel = useChatStore((s) => s.llmModel);
   const nativeVendorOwnsModel = useChatStore((s) => s.nativeVendorOwnsModel);
+  const boundAgentName = useChatStore((s) => s.boundAgentName);
   const { catalog } = useModelCatalog();
 
   // Native model pickers populate from the snapshot's runner-backed
-  // ``model_options`` field. Claude reads the served model catalog first, so
-  // its rows carry the version of the live model; the session's own list adds
-  // what it has and the catalog does not. Codex carries richer effort metadata.
+  // ``model_options`` field. Claude, ChatGPT and GLM read the served model
+  // catalog first, which hides a failed model and marks an untested one; the
+  // session's own list adds what it has and the catalog does not. ChatGPT and
+  // GLM sessions share the codex picker and are told apart by their agent.
   const usesServerModelOptions =
     modelPickerKind === "claude" ||
     modelPickerKind === "codex" ||
@@ -6467,12 +6479,30 @@ function useResolvedComposerModel(
     modelPickerKind === "kiro" ||
     modelPickerKind === "pi" ||
     modelPickerKind === "opencode";
-  const modelOptions: readonly { id: string; label?: string; displayName?: string }[] =
+  const catalogProvider =
     modelPickerKind === "claude"
-      ? pickerRows(catalog?.providers.claude, codexModelOptions).map((row) => ({
-          id: row.id,
-          label: pickerRowText(row),
-        }))
+      ? "claude"
+      : modelPickerKind === "codex"
+        ? isGlmAgent(boundAgentName === null ? null : { name: boundAgentName })
+          ? "glm"
+          : "codex"
+        : null;
+  const modelOptions: readonly {
+    id: string;
+    model?: string | null;
+    aliases?: readonly string[];
+    label?: string;
+    displayName?: string;
+  }[] =
+    catalogProvider !== null
+      ? pickerRows(
+          catalog?.providers[catalogProvider],
+          codexModelOptions,
+          // A codex-native row keeps the name the session's status label shows.
+          catalogProvider === "claude"
+            ? catalogModelLabel
+            : (row) => row.displayName || row.name || row.id,
+        ).map((row) => ({ ...row, label: pickerRowText(row) }))
       : usesServerModelOptions
         ? codexModelOptions
         : [];
