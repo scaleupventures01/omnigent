@@ -1,3 +1,5 @@
+import { isClaudeNativeAlias, isClaudeNativeModel } from "./claudeNativeModels";
+import { CHOSE_DEFAULT_MODEL } from "./modePreferences";
 import type { NativeModelOption } from "./types";
 
 /**
@@ -177,6 +179,8 @@ export interface PickerRow {
   outsideCheck?: boolean;
   /** Other ids that run this row's model, such as a tier's bare alias. */
   aliases?: readonly string[];
+  /** The model this row's bare tier alias runs, when that model failed. */
+  failedTierModel?: string;
 }
 
 /** The leading word of a model id, such as the vendor's name for its models. */
@@ -264,7 +268,21 @@ export function pickerRows(
       alias(newestOfTier(catalogRows, tier)!.model, tier);
     }
   }
+  // What each tier's bare alias runs, when the check says that model failed. A
+  // pick of the alias then lands on another row of the tier, which is said.
+  const failedTierModel = (model: string | null): string | undefined => {
+    const tier = model === null ? undefined : claudeVersion(model)?.tier;
+    if (!tier) return undefined;
+    const runs =
+      catalogRows.find((row) => row.id === tier)?.model ??
+      (live ?? []).find((option) => isRecord(option) && option.id === tier)?.model ??
+      newestOfTier(catalogRows, tier)?.model;
+    const failed = catalogRows.some((row) => row.model === runs && row.status === "failed");
+    return failed ? (runs ?? undefined) : undefined;
+  };
   const add = (row: PickerRow) => {
+    const failed = failedTierModel(row.model);
+    if (failed) row.failedTierModel = failed;
     rows.push(row);
     known.add(row.id);
     if (row.model) known.add(row.model);
@@ -310,7 +328,7 @@ export function pickerRowText(row: PickerRow): string {
 }
 
 /** What a value is matched against: any picker, catalog or live list row. */
-type NamedRow = Pick<PickerRow, "id" | "aliases"> & { model?: string | null };
+type NamedRow = Pick<PickerRow, "id" | "aliases" | "failedTierModel"> & { model?: string | null };
 
 /** A model id without its context-window suffix. */
 function withoutSuffix(id: string): string {
@@ -320,7 +338,21 @@ function withoutSuffix(id: string): string {
 /** A stored model value, or null when it says "no explicit pick". */
 export function savedModel(value: string | null | undefined): string | null {
   const saved = value?.trim();
-  return !saved || saved === "default" ? null : saved;
+  return !saved || saved === "default" || saved === CHOSE_DEFAULT_MODEL ? null : saved;
+}
+
+/** The tier and generation a bare alias names, or null when it is not one. */
+function aliasTier(value: string): { tier: string; major: number | null } | null {
+  const match = /^([a-z]+)(?:_(\d+))?$/i.exec(value);
+  return match && { tier: match[1].toLowerCase(), major: match[2] ? Number(match[2]) : null };
+}
+
+/** The failed model a saved alias runs, when `row` stands in for it; else null. */
+function stoodInFor(row: NamedRow, saved: string): string | null {
+  const alias = aliasTier(withoutSuffix(saved));
+  const failed = row.failedTierModel;
+  if (!alias || !failed) return null;
+  return alias.major === null || claudeVersion(failed)?.version[0] === alias.major ? failed : null;
 }
 
 /** Whether a row answers to a value as written: its id, its model or one of its aliases. */
@@ -348,10 +380,9 @@ export function findPickerRow<T extends NamedRow & { status?: CatalogStatus }>(
     rows.find((row) => answersTo(row, bare)) ??
     rows.find((row) => withoutSuffix(row.id) === bare || withoutSuffix(row.model ?? "") === bare);
   if (exact) return exact;
-  const alias = /^([a-z]+)(?:_(\d+))?$/i.exec(bare);
+  const alias = aliasTier(bare);
   if (!alias) return null;
-  const tier = alias[1].toLowerCase();
-  const major = alias[2] ? Number(alias[2]) : null;
+  const { tier, major } = alias;
   return (
     newestOfTier(
       rows.filter((row) => row.status === "ok"),
@@ -367,7 +398,8 @@ export function findPickerRow<T extends NamedRow & { status?: CatalogStatus }>(
  *
  * A saved pick that is still listed wins, and is sent as it was saved while a
  * row answers to it as written; otherwise the id of the row it names is sent.
- * One that is not listed, or whose model failed, is reported missing and the
+ * An alias whose own model failed is kept on another row of its tier, and the
+ * failed model is reported missing. One that is not listed, or whose model failed, is reported missing and the
  * default is used instead. A default that is not listed is reported too, and
  * the first model that answered is used. With no models at all nothing is
  * reported and nothing is changed: an outage is not a retirement.
@@ -384,7 +416,7 @@ export function resolvePick({
   saved: string | null;
   defaultModel: string | null;
   // The rows the picker shows. A live row may not say which model it runs.
-  models: readonly Pick<PickerRow, "id" | "model" | "status" | "aliases">[];
+  models: readonly Pick<PickerRow, "id" | "model" | "status" | "aliases" | "failedTierModel">[];
   partial?: boolean;
 }): { model: string | null; missing: string | null } {
   const missing = savedModel(saved);
@@ -394,12 +426,43 @@ export function resolvePick({
     return row && value ? (answersTo(row, value) ? value : row.id) : null;
   };
   const kept = listed(missing) ?? (partial ? missing : null);
-  if (kept !== null) return { model: kept, missing: null };
+  if (kept !== null) {
+    const row = findPickerRow(models, missing);
+    return { model: kept, missing: row && missing ? stoodInFor(row, missing) : null };
+  }
   if (!defaultModel) return { model: null, missing };
   const usual = listed(defaultModel);
   if (usual !== null) return { model: usual, missing };
   const fallback = models.find((row) => row.status === "ok") ?? models[0];
   return { model: fallback.model || fallback.id || null, missing: defaultModel };
+}
+
+/**
+ * The pick a new-session form starts from: its own saved one, else the model
+ * last picked in a chat when that is one of this provider's. Choosing Default
+ * in the form counts as its own pick. Null means the recorded default.
+ *
+ * A chat pick no row answers to is still this provider's when it is written the
+ * way the provider names its models, so its retirement can be said. Anything
+ * else belongs to another provider and is left alone.
+ */
+export function newSessionPick(
+  provider: "claude" | "codex",
+  form: string | null | undefined,
+  inChat: string | null,
+  rows: readonly PickerRow[],
+): string | null {
+  if (form === CHOSE_DEFAULT_MODEL) return null;
+  const own = savedModel(form);
+  const picked = savedModel(inChat);
+  if (own !== null || picked === null) return own;
+  const bare = withoutSuffix(picked).toLowerCase();
+  const row = findPickerRow(rows, picked);
+  if (provider === "codex") {
+    return (row && !row.outsideCheck) || bare.startsWith("gpt-") ? picked : null;
+  }
+  const listed = row !== null && isClaudeNativeModel(bare);
+  return listed || isClaudeNativeAlias(bare) || /^claude-[a-z]+-\d/.test(bare) ? picked : null;
 }
 
 /** Said when a pick is no longer offered: names it and the model that will be used. */

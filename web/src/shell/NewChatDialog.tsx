@@ -111,7 +111,8 @@ import {
 import { readLastHarness, writeLastHarness } from "@/lib/harnessPreferences";
 import { readHideUnconfiguredHarnesses } from "@/lib/harnessVisibilityPreferences";
 import { readDefaultBaseBranch } from "@/lib/baseBranchPreferences";
-import { readHarnessOptions, writeHarnessOption } from "@/lib/modePreferences";
+import { CHOSE_DEFAULT_MODEL, readHarnessOptions, writeHarnessOption } from "@/lib/modePreferences";
+import { loadPickerPref, PICKER_PREF_MODEL_KEY } from "@/lib/pickerPreferences";
 import {
   AUTO_HARNESS_DESCRIPTION,
   AUTO_HARNESS_ID,
@@ -133,11 +134,11 @@ import {
   defaultModelLabel,
   findPickerRow,
   missingPickNotice,
+  newSessionPick,
   pickerOptions,
   pickerRowText,
   pickerRows,
   resolvePick,
-  savedModel,
   type PickerRow,
 } from "@/lib/modelCatalog";
 import { partitionAgentsByKind, sortAgentsForDisplay } from "@/lib/agentGrouping";
@@ -1446,6 +1447,7 @@ function HarnessConfigModal({
   // Local draft — seeded from the live state each time the modal opens so
   // Cancel can discard and re-opening always reflects the committed state.
   const [draftModel, setDraftModel] = useState(pickedModel);
+  const [modelTouched, setModelTouched] = useState(false);
   const [draftEffort, setDraftEffort] = useState(pickedEffort);
   const [draftPermission, setDraftPermission] = useState(permissionMode);
   const [draftApproval, setDraftApproval] = useState(approvalMode);
@@ -1457,6 +1459,7 @@ function HarnessConfigModal({
   useEffect(() => {
     if (!open) return;
     setDraftModel(pickedModel);
+    setModelTouched(false);
     setDraftEffort(pickedEffort);
     setDraftPermission(permissionMode);
     setDraftApproval(approvalMode);
@@ -1498,6 +1501,7 @@ function HarnessConfigModal({
     [codexModelOptions, draftModel],
   );
   const onModelChange = (value: string) => {
+    setModelTouched(true);
     if (value === MODEL_SELECT_SMART) {
       setDraftRouting("on");
       setDraftModel("");
@@ -1517,6 +1521,14 @@ function HarnessConfigModal({
   };
 
   const save = () => {
+    // The form remembers a model only when one was chosen here, Default
+    // included, so a pick that came from a chat stays the chat's. Saving under
+    // the notice forgets the retired pick it names.
+    const chosenModel: { model?: string } = modelTouched
+      ? { model: draftModel || CHOSE_DEFAULT_MODEL }
+      : modelNotice !== null && draftModel === ""
+        ? { model: "" }
+        : {};
     // Top-level Smart Routing has nothing to commit — the router owns the
     // harness and model, and Permissions is locked to Default. Committing the
     // placeholder wrapper's model/mode drafts would leak its knobs into the
@@ -1536,7 +1548,7 @@ function HarnessConfigModal({
       setPermissionMode(draftPermission);
       if (entryHarness)
         writeHarnessOption(entryHarness, {
-          model: draftModel,
+          ...chosenModel,
           effort: draftEffort,
           mode: draftPermission,
         });
@@ -1547,7 +1559,7 @@ function HarnessConfigModal({
       if (entryHarness)
         writeHarnessOption(entryHarness, {
           mode: draftApproval,
-          ...(isCodex ? { model: draftModel } : {}),
+          ...(isCodex ? chosenModel : {}),
         });
     } else if (hasCursor) {
       setCursorExecMode(draftCursor);
@@ -2780,14 +2792,26 @@ export function NewChatLandingScreen() {
       // kept as it was saved. With nothing stored it stays "" (no explicit
       // pick), so the create sends the model the catalog recorded as the
       // default. A remembered pick that is gone is said out loud in the modal.
-      const remembered = storedRoutingOn ? null : savedModel(stored.model);
+      // With no pick of its own the form starts on the model last picked in a
+      // chat, when that is a Claude one.
+      const remembered = storedRoutingOn
+        ? null
+        : newSessionPick(
+            "claude",
+            stored.model,
+            loadPickerPref(PICKER_PREF_MODEL_KEY),
+            claudeModelOptions,
+          );
       const pick = resolvePick({
         saved: remembered,
         defaultModel: claudeDefaultModel,
         models: claudeModelOptions,
         partial: claudeListPartial,
       });
-      setPickedModel(remembered !== null && pick.missing === null ? (pick.model ?? "") : "");
+      const kept =
+        remembered !== null &&
+        (pick.missing === null || findPickerRow(claudeModelOptions, remembered) !== null);
+      setPickedModel(kept ? (pick.model ?? "") : "");
       setModelNotice(missingPickNotice(pick, claudeModelOptions));
       setPickedEffort(
         !storedRoutingOn &&
@@ -2804,14 +2828,22 @@ export function NewChatLandingScreen() {
       const remembered =
         storedRoutingOn || selectedNativeHarness !== "codex-native"
           ? null
-          : savedModel(stored.model);
+          : newSessionPick(
+              "codex",
+              stored.model,
+              loadPickerPref(PICKER_PREF_MODEL_KEY),
+              codexModelOptions,
+            );
       const pick = resolvePick({
         saved: remembered,
         defaultModel: codexDefaultModel,
         models: codexModelOptions,
         partial: codexListPartial,
       });
-      setPickedModel(remembered !== null && pick.missing === null ? (pick.model ?? "") : "");
+      const kept =
+        remembered !== null &&
+        (pick.missing === null || findPickerRow(codexModelOptions, remembered) !== null);
+      setPickedModel(kept ? (pick.model ?? "") : "");
       setModelNotice(missingPickNotice(pick, codexModelOptions));
       if (storedRoutingOn) setPickedEffort("");
     } else if (supportsCursorMode) {
