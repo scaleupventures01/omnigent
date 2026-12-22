@@ -173,11 +173,32 @@ export interface PickerRow {
   /** The model's name. */
   label: string;
   status: CatalogStatus;
+  /** Set when the daily check never tests this row's family, so no note is shown. */
+  outsideCheck?: boolean;
+}
+
+/** The leading word of a model id, such as the vendor's name for its models. */
+function modelFamily(id: string): string {
+  return /^[a-z]*/i.exec(id)![0].toLowerCase();
+}
+
+/**
+ * Whether a live row belongs to a family none of the catalog's rows are in.
+ * Only a hyphenated id says which family it is; a bare alias does not. A route
+ * prefix in front of the family still counts as the same family.
+ */
+function isOtherFamily(families: ReadonlySet<string>, id: string): boolean {
+  if (families.size === 0 || !/^[a-z]+-/i.test(id)) return false;
+  return !id
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .some((word) => families.has(word));
 }
 
 /**
  * The rows one picker shows: the catalog's, then the live list's rows that the
- * catalog does not have. Those are shown as not tested yet. A model the catalog
+ * catalog does not have. Those are shown as not tested yet, unless they are of
+ * a family the provider's catalog never tests. A model the catalog
  * marked failed stays hidden even while the live list still offers it.
  *
  * @param label - Name shown for each row; `modelLabel` unless a picker has its
@@ -190,6 +211,7 @@ export function pickerRows(
 ): PickerRow[] {
   const rows: PickerRow[] = [];
   const known = new Set<string>();
+  const families = new Set<string>();
   const add = (row: PickerRow) => {
     rows.push(row);
     known.add(row.id);
@@ -202,6 +224,8 @@ export function pickerRows(
     if (isRecord(row) && typeof row.id === "string") {
       known.add(row.id);
       if (typeof row.model === "string") known.add(row.model);
+      const family = modelFamily(text(row.model) ?? row.id);
+      if (family) families.add(family);
     }
   }
   for (const option of live ?? []) {
@@ -213,6 +237,7 @@ export function pickerRows(
       model,
       label: label(option),
       status: provider === undefined ? "ok" : "not_tested",
+      ...(isOtherFamily(families, model ?? option.id) && { outsideCheck: true }),
     });
   }
   return rows;
@@ -220,7 +245,9 @@ export function pickerRows(
 
 /** What a picker shows for a row. A row the check could not test yet says so. */
 export function pickerRowText(row: PickerRow): string {
-  return row.status === "not_tested" ? `${row.label} (${NOT_TESTED_YET})` : row.label;
+  return row.status === "not_tested" && !row.outsideCheck
+    ? `${row.label} (${NOT_TESTED_YET})`
+    : row.label;
 }
 
 /** The row a value names, by its id or by the model it runs. */
