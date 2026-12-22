@@ -28,7 +28,7 @@ import {
   EFFORT_SELECT_NONE,
   MODEL_SELECT_DEFAULT,
 } from "@/components/HarnessConfigControls";
-import { findPickerRow, pickerOptions, type PickerRow } from "@/lib/modelCatalog";
+import { findPickerRow, pickerOptions, savedModel, type PickerRow } from "@/lib/modelCatalog";
 
 export function ModelEffortFields({
   model,
@@ -58,7 +58,7 @@ export function ModelEffortFields({
 }) {
   // A saved task keeps the model it was saved with, listed or not.
   const modelOptions = pickerOptions(rows, model);
-  const modelValue = findPickerRow(rows, model)?.id ?? model;
+  const modelValue = findPickerRow(rows, model)?.id ?? savedModel(model) ?? "";
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 sm:gap-6" data-testid="task-model-effort-row">
