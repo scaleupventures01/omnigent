@@ -130,10 +130,14 @@ import {
 } from "@/lib/smartRoutingAvailability";
 import { isGlmAgent } from "@/lib/glmModels";
 import {
+  defaultModelLabel,
   findPickerRow,
+  missingPickNotice,
+  pickerOptions,
   pickerRowText,
   pickerRows,
   resolvePick,
+  savedModel,
   type PickerRow,
 } from "@/lib/modelCatalog";
 import { partitionAgentsByKind, sortAgentsForDisplay } from "@/lib/agentGrouping";
@@ -353,23 +357,6 @@ const CODEX_NATIVE_BYPASS_APPROVAL_OPTION = {
   description: "Runs Codex with no approval prompts and no command sandbox",
   args: [] as string[],
 };
-
-/** The "no explicit pick" row, naming the model that will be used when one is known. */
-function defaultModelLabel(row: PickerRow | null): string {
-  return row ? `Default (${row.label})` : "Default";
-}
-
-/** Said when a remembered pick is no longer offered: names it and the model that will be used. */
-function missingPickNotice(
-  missing: string,
-  used: string | null,
-  rows: readonly PickerRow[],
-): string {
-  const name = findPickerRow(rows, used)?.label ?? used;
-  return name
-    ? `${missing} is no longer offered. This session will use ${name}.`
-    : `${missing} is no longer offered. This session will use the agent's own default model.`;
-}
 
 /** Use a local-friendly label only when the desktop shell proves the host id is this machine. */
 export function displayNameForHost(
@@ -1421,7 +1408,7 @@ function HarnessConfigModal({
   codexModelsLoading: boolean;
   /** GLM rows. Only the catalog lists them. */
   glmModelOptions: readonly PickerRow[];
-  /** The catalog's GLM default row, or "" when the catalog names none. */
+  /** The row a GLM session starts on, or "" when the catalog names none. */
   glmDefaultId: string;
   claudeDefaultLabel: string;
   codexDefaultLabel: string;
@@ -1498,14 +1485,17 @@ function HarnessConfigModal({
   // bundle agent's routed brain is a knob on that agent, so the modal keeps its
   // name: "Configure Debby", not "Configure Smart Routing".
   const configTitleName = autoNative ? SMART_ROUTING_LABEL : agent.display_name;
-  const modelValue = smartRoutingOn ? MODEL_SELECT_SMART : draftModel || MODEL_SELECT_DEFAULT;
+  // A saved alias shows as the row it names; the draft keeps it as it was saved.
+  const modelValue = smartRoutingOn
+    ? MODEL_SELECT_SMART
+    : (findPickerRow(modelOptions, draftModel)?.id ?? draftModel) || MODEL_SELECT_DEFAULT;
   const claudeModelSelectOptions = useMemo(
-    () => claudeModelOptions.map((m) => ({ id: m.id, label: pickerRowText(m) })),
-    [claudeModelOptions],
+    () => pickerOptions(claudeModelOptions, draftModel),
+    [claudeModelOptions, draftModel],
   );
   const codexModelSelectOptions = useMemo(
-    () => codexModelOptions.map((m) => ({ id: m.id, label: pickerRowText(m) })),
-    [codexModelOptions],
+    () => pickerOptions(codexModelOptions, draftModel),
+    [codexModelOptions, draftModel],
   );
   const onModelChange = (value: string) => {
     if (value === MODEL_SELECT_SMART) {
@@ -1613,8 +1603,11 @@ function HarnessConfigModal({
           {!autoRouting && isGlm && (
             <ConfigRow label="Model" description="Underlying GLM model">
               <Select
-                value={findPickerRow(glmModelOptions, draftModel)?.id ?? glmDefaultId}
-                onValueChange={setDraftModel}
+                value={
+                  findPickerRow(glmModelOptions, draftModel)?.id ??
+                  (glmDefaultId || MODEL_SELECT_DEFAULT)
+                }
+                onValueChange={(v) => setDraftModel(v === MODEL_SELECT_DEFAULT ? "" : v)}
               >
                 <SelectTrigger
                   className="w-full cursor-pointer"
@@ -1628,6 +1621,9 @@ function HarnessConfigModal({
                   align="start"
                   className="w-(--radix-select-trigger-width) [&_[data-slot=select-item]]:pl-2.5"
                 >
+                  {glmDefaultId === "" && (
+                    <SelectItem value={MODEL_SELECT_DEFAULT}>Default</SelectItem>
+                  )}
                   {glmModelOptions.map((model) => (
                     <SelectItem key={model.id} value={model.id}>
                       {pickerRowText(model)}
@@ -1638,6 +1634,7 @@ function HarnessConfigModal({
               {glmModelOptions.length === 0 && (
                 <div className="pt-1 text-sm text-muted-foreground">Models unavailable</div>
               )}
+              <ModelNoticeRow notice={modelNotice} />
             </ConfigRow>
           )}
 
@@ -2101,18 +2098,35 @@ export function NewChatLandingScreen() {
   const claudeDefaultModel = catalog?.providers.claude?.default_model || null;
   const codexDefaultModel = catalog?.providers.codex?.default_model || null;
   const glmDefaultModel = catalog?.providers.glm?.default_model || null;
+  // The row a session starts on with nothing picked: the recorded default, or
+  // its replacement when it is no longer offered. The button, the notice and
+  // the create request all read it from the same resolver.
   const claudeDefaultLabel = defaultModelLabel(
-    findPickerRow(claudeModelOptions, claudeDefaultModel),
+    findPickerRow(
+      claudeModelOptions,
+      resolvePick({ saved: null, defaultModel: claudeDefaultModel, models: claudeModelOptions })
+        .model,
+    ),
   );
   const codexDefaultLabel = defaultModelLabel(
-    findPickerRow(codexModelOptions, codexDefaultModel) ??
-      findPickerRow(
-        codexModelOptions,
-        hostCodexModelOptions?.find((option) => option.isDefault)?.id,
-      ),
+    findPickerRow(
+      codexModelOptions,
+      resolvePick({ saved: null, defaultModel: codexDefaultModel, models: codexModelOptions })
+        .model ?? hostCodexModelOptions?.find((option) => option.isDefault)?.id,
+    ),
   );
-  const glmDefaultRow = findPickerRow(glmModelOptions, glmDefaultModel);
+  const glmDefaultPick = resolvePick({
+    saved: null,
+    defaultModel: glmDefaultModel,
+    models: glmModelOptions,
+  });
+  const glmDefaultRow = findPickerRow(glmModelOptions, glmDefaultPick.model);
   const glmDefaultId = glmDefaultRow?.id ?? "";
+  // Until the host's live list has arrived, a saved pick that only that list
+  // offers is not a retired one.
+  const claudeListPartial =
+    !sandboxSelected && (selectedHostId === null || hostClaudeModelsLoading);
+  const codexListPartial = !sandboxSelected && (selectedHostId === null || hostCodexModelsLoading);
   // Desktop-shell host status for THIS machine (null outside Electron), so the
   // picker can tag the current machine and offer to auto-connect it.
   const [desktopHost, setDesktopHost] = useState<HostIdentity | null>(null);
@@ -2627,7 +2641,7 @@ export function NewChatLandingScreen() {
         ? SMART_ROUTING_LABEL
         : claudeRow
           ? pickerRowText(claudeRow)
-          : claudeDefaultLabel;
+          : pickedModel || claudeDefaultLabel;
       // Routing picks the model + effort per turn, so mirror the modal's frozen
       // Effort row: an em-dash when routing is on, else the picked level.
       const effortValue = routingOn
@@ -2667,7 +2681,7 @@ export function NewChatLandingScreen() {
           : [
               {
                 label: "Model",
-                value: codexRow ? pickerRowText(codexRow) : codexDefaultLabel,
+                value: codexRow ? pickerRowText(codexRow) : pickedModel || codexDefaultLabel,
               },
             ];
       return [...modelRows, { label: "Approval", value: approvalValue }];
@@ -2708,10 +2722,11 @@ export function NewChatLandingScreen() {
     cursorExecMode,
     pickedHarness,
   ]);
-  // GLM has its own model vocabulary. Seed the catalog's GLM default on every
-  // agent switch so a remembered Codex model can never leak into a GLM launch.
+  // GLM has its own model vocabulary. Every agent switch starts it with no pick
+  // (the recorded default), so a remembered Codex model can never leak into a
+  // GLM launch.
   useEffect(() => {
-    if (selectedGlmAgent) setPickedModel(glmDefaultId);
+    if (selectedGlmAgent) setPickedModel("");
     // The agent id is intentional: returning to GLM starts from its default.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveAgentId, selectedGlmAgent]);
@@ -2761,23 +2776,19 @@ export function NewChatLandingScreen() {
         resolve(CLAUDE_NATIVE_PERMISSION_MODES, CLAUDE_NATIVE_DEFAULT_PERMISSION_MODE),
       );
       // The model + effort picker remembers its own last pick (same per-harness
-      // snapshot the mode knob uses), validated against the current rows by the
-      // row's id or its model. With nothing stored it stays "" (no explicit
+      // snapshot the mode knob uses), resolved against the current rows and
+      // kept as it was saved. With nothing stored it stays "" (no explicit
       // pick), so the create sends the model the catalog recorded as the
       // default. A remembered pick that is gone is said out loud in the modal.
-      const remembered = storedRoutingOn ? null : (stored.model ?? null);
-      const keptRow = remembered === null ? null : findPickerRow(claudeModelOptions, remembered);
-      setPickedModel(keptRow?.id ?? "");
+      const remembered = storedRoutingOn ? null : savedModel(stored.model);
       const pick = resolvePick({
         saved: remembered,
         defaultModel: claudeDefaultModel,
         models: claudeModelOptions,
+        partial: claudeListPartial,
       });
-      setModelNotice(
-        keptRow !== null || pick.missing === null
-          ? null
-          : missingPickNotice(pick.missing, pick.model, claudeModelOptions),
-      );
+      setPickedModel(remembered !== null && pick.missing === null ? (pick.model ?? "") : "");
+      setModelNotice(missingPickNotice(pick, claudeModelOptions));
       setPickedEffort(
         !storedRoutingOn &&
           stored.effort != null &&
@@ -2791,19 +2802,17 @@ export function NewChatLandingScreen() {
       // also drops any model/effort left in the shared state (e.g. seeded for
       // Claude Code before the harness switch).
       const remembered =
-        storedRoutingOn || selectedNativeHarness !== "codex-native" ? null : (stored.model ?? null);
-      const keptRow = remembered === null ? null : findPickerRow(codexModelOptions, remembered);
-      setPickedModel(keptRow?.id ?? "");
+        storedRoutingOn || selectedNativeHarness !== "codex-native"
+          ? null
+          : savedModel(stored.model);
       const pick = resolvePick({
         saved: remembered,
         defaultModel: codexDefaultModel,
         models: codexModelOptions,
+        partial: codexListPartial,
       });
-      setModelNotice(
-        keptRow !== null || pick.missing === null
-          ? null
-          : missingPickNotice(pick.missing, pick.model, codexModelOptions),
-      );
+      setPickedModel(remembered !== null && pick.missing === null ? (pick.model ?? "") : "");
+      setModelNotice(missingPickNotice(pick, codexModelOptions));
       if (storedRoutingOn) setPickedEffort("");
     } else if (supportsCursorMode) {
       setCursorExecMode(resolve(CURSOR_NATIVE_EXEC_MODES, CURSOR_NATIVE_DEFAULT_EXEC_MODE));
@@ -2811,7 +2820,13 @@ export function NewChatLandingScreen() {
     // Reseed on harness changes and when the selected host's catalog resolves;
     // capability flags are derived from the same harness and stay omitted.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedNativeHarness, claudeModelOptions, codexModelOptions]);
+  }, [
+    selectedNativeHarness,
+    claudeModelOptions,
+    codexModelOptions,
+    claudeListPartial,
+    codexListPartial,
+  ]);
   // Smart Routing is remembered per harness alongside the mode/model
   // knobs, in its own effect because eligibility depends on the server flag
   // (which resolves after mount — this must reseed when it lands). A stored
@@ -3518,24 +3533,25 @@ export function NewChatLandingScreen() {
       // wins. With none, it is the model the catalog recorded as the default,
       // which does not move when the provider's own default does. Nothing is
       // pinned when no catalog names a default.
-      const savedModel = pickedModel || null;
       const pinnedModel = isGlmAgent(agent)
         ? resolvePick({
-            saved: savedModel,
+            saved: pickedModel,
             defaultModel: glmDefaultModel,
             models: glmModelOptions,
           })
         : agentSupportsPermissionMode
           ? resolvePick({
-              saved: savedModel,
+              saved: pickedModel,
               defaultModel: claudeDefaultModel,
               models: claudeModelOptions,
+              partial: claudeListPartial,
             })
           : nativeWrapperSelected && nativeAgent?.harness === "codex-native"
             ? resolvePick({
-                saved: savedModel,
+                saved: pickedModel,
                 defaultModel: codexDefaultModel,
                 models: codexModelOptions,
+                partial: codexListPartial,
               })
             : { model: null, missing: null };
       // A pinned native pane routes its MODEL at create too: the terminal
@@ -4237,7 +4253,13 @@ export function NewChatLandingScreen() {
                     glmDefaultId={glmDefaultId}
                     claudeDefaultLabel={claudeDefaultLabel}
                     codexDefaultLabel={codexDefaultLabel}
-                    modelNotice={modelNotice}
+                    modelNotice={
+                      selectedGlmAgent
+                        ? findPickerRow(glmModelOptions, pickedModel)
+                          ? null
+                          : missingPickNotice(glmDefaultPick, glmModelOptions)
+                        : modelNotice
+                    }
                     pickedEffort={pickedEffort}
                     pickedHarness={pickedHarness}
                     costControlMode={costControlMode}
