@@ -402,10 +402,10 @@ describe("CreateScheduledTaskDialog submit", () => {
     expect(arg.timezone.length).toBeGreaterThan(0);
   });
 
-  // With the model/effort controls left at their Default (unselected) state, the
-  // create body carries agent_id and NO model_override / reasoning_effort,
-  // whether the pick is a bare harness (claude-native) or a plain agent (polly).
-  it("maps a bare-harness pick to its agent_id, never sends model/effort", async () => {
+  // With the model/effort controls left at Default, a new Claude task sends the
+  // model the catalog recorded as the default (contract amendment 3) and no
+  // effort. A plain agent (polly) still sends neither.
+  it("maps a bare-harness pick to its agent_id and sends the recorded default model, no effort", async () => {
     renderDialog();
     fireEvent.change(screen.getByTestId("task-name-input"), { target: { value: "N" } });
     fireEvent.change(screen.getByTestId("task-prompt-input"), { target: { value: "P" } });
@@ -414,7 +414,7 @@ describe("CreateScheduledTaskDialog submit", () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const arg = mutateAsync.mock.calls[0][0];
     expect(arg.agentId).toBe("ag_claude_native");
-    expect(arg).not.toHaveProperty("modelOverride");
+    expect(arg.modelOverride).toBe("claude-sonnet-5-6");
     expect(arg).not.toHaveProperty("reasoningEffort");
   });
 
@@ -701,7 +701,8 @@ describe("CreateScheduledTaskDialog model + effort controls", () => {
     expect(arg.reasoningEffort).toBe("high");
   });
 
-  it("omits model + effort on create when both are left at Default", async () => {
+  it("with no catalog, omits both model and effort on create when both are left at Default", async () => {
+    catalogEnv.catalog = null;
     renderDialog();
     fireEvent.change(screen.getByTestId("task-name-input"), { target: { value: "N" } });
     fireEvent.change(screen.getByTestId("task-prompt-input"), { target: { value: "P" } });

@@ -301,3 +301,49 @@ describe("scheduled task left on Default (contract amendment 3)", () => {
     expect(updateMutateAsync.mock.calls[0][0].input.modelOverride ?? null).toBeNull();
   });
 });
+
+describe("scheduled task whose recorded default failed (contract amendment 3)", () => {
+  function claudeRow(id: string) {
+    return catalogEnv.catalog!.providers.claude.models.find((m) => m.id === id)!;
+  }
+
+  /** Submit on Default; return the model sent and the page text before submit. */
+  async function createAndRead(): Promise<{ sent: unknown; page: string }> {
+    renderDialog();
+    fireEvent.click(screen.getByTestId("pick-harness-claude"));
+    fireEvent.change(screen.getByTestId("task-name-input"), { target: { value: "N" } });
+    fireEvent.change(screen.getByTestId("task-prompt-input"), { target: { value: "P" } });
+    const page = document.body.textContent ?? "";
+    fireEvent.click(screen.getByTestId("create-scheduled-task-submit"));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    return { sent: (mutateAsync.mock.calls[0][0] as Record<string, unknown>).modelOverride, page };
+  }
+
+  it("A3-4. sends the first ok model and says so, passing over a not_tested one", async () => {
+    claudeRow("sonnet").status = "failed";
+    // Listed before Opus, but only not_tested.
+    claudeRow("claude-fable-5-2[1m]").status = "not_tested";
+    const { sent, page } = await createAndRead();
+    expect(sent).toBe("claude-opus-5-6");
+    expect(page).toContain(
+      "claude-sonnet-5-6 is no longer offered. This session will use Opus 5.6.",
+    );
+  });
+
+  it("A3-4. with no ok model sends a not_tested one, never a failed one", async () => {
+    for (const row of catalogEnv.catalog!.providers.claude.models) row.status = "not_tested";
+    claudeRow("sonnet").status = "failed";
+    claudeRow("claude-fable-5-2[1m]").status = "failed";
+    const { sent, page } = await createAndRead();
+    expect(sent).toBe("claude-opus-5-6");
+    expect(page).toContain(
+      "claude-sonnet-5-6 is no longer offered. This session will use Opus 5.6.",
+    );
+  });
+
+  it("A3-4. a usable recorded default is sent with no message", async () => {
+    const { sent, page } = await createAndRead();
+    expect(sent).toBe("claude-sonnet-5-6");
+    expect(page).not.toContain("no longer offered");
+  });
+});

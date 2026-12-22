@@ -325,3 +325,28 @@ describe("in-chat GLM picker (contract amendment 3)", () => {
     );
   });
 });
+
+describe("in-chat Claude picker, failed current model (contract amendment 3)", () => {
+  beforeEach(() => {
+    const claude = catalogEnv.catalog!.providers.claude;
+    claude.models.find((m) => m.id === "haiku")!.status = "failed";
+  });
+
+  it("A3-1. Claude: a failed model the session is not on is hidden", () => {
+    useChatStore.setState({ llmModel: "claude-sonnet-5-6" });
+    renderClaude();
+    expect(pickerOptionNames()).not.toContain("Haiku 5.5");
+  });
+
+  it("A3-1. Claude: the failed model the session was launched on stays shown", () => {
+    useChatStore.setState({ llmModel: "claude-haiku-5-5" });
+    renderClaude();
+    expect(pickerOptionNames()).toContain("Haiku 5.5");
+  });
+
+  it("A3-1. Claude: the failed model the session is overridden to stays shown", () => {
+    useChatStore.setState({ sessionModelOverride: "haiku", llmModel: "claude-sonnet-5-6" });
+    renderClaude();
+    expect(pickerOptionNames()).toContain("Haiku 5.5");
+  });
+});

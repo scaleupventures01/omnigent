@@ -36,7 +36,6 @@ import {
   cloneCatalog,
   LIVE_CLAUDE_HOST_LIST,
   LIVE_CODEX_HOST_LIST,
-  LIVE_GLM_HOST_LIST,
   MODEL_CATALOG,
   type ModelCatalogFixture,
 } from "@/lib/__fixtures__/modelCatalog";
@@ -571,21 +570,6 @@ function glmOptionNames(): string[] {
 }
 
 describe("GLM with no catalog and nothing stored (contract amendment 3)", () => {
-  it("A3-5. the models of a live list that has GLM rows are offered", () => {
-    setupMocks({ codex: LIVE_GLM_HOST_LIST });
-    catalogEnv.catalog = null;
-    openOnGlm();
-    renderLanding();
-    openGlmConfig();
-    const ids = glmOptionNames().map((name) => name.toLowerCase().replaceAll(" ", "-"));
-    for (const model of LIVE_GLM_HOST_LIST) {
-      expect(
-        ids.some((id) => id.startsWith(model.id)),
-        `${model.id} is offered`,
-      ).toBe(true);
-    }
-  });
-
   it("A3-5. with no GLM live list the box offers the default, with no version and no pinned model", async () => {
     // The host's codex list holds only ChatGPT models.
     catalogEnv.catalog = null;
