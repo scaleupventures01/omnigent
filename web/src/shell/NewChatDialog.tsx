@@ -133,6 +133,7 @@ import { isGlmAgent } from "@/lib/glmModels";
 import {
   defaultModelLabel,
   findPickerRow,
+  mayStillArrive,
   missingPickNotice,
   newSessionPick,
   pickerOptions,
@@ -2806,7 +2807,7 @@ export function NewChatLandingScreen() {
         saved: remembered,
         defaultModel: claudeDefaultModel,
         models: claudeModelOptions,
-        partial: claudeListPartial,
+        partial: mayStillArrive(catalog?.providers.claude, remembered, claudeListPartial),
       });
       const kept =
         remembered !== null &&
@@ -2838,7 +2839,7 @@ export function NewChatLandingScreen() {
         saved: remembered,
         defaultModel: codexDefaultModel,
         models: codexModelOptions,
-        partial: codexListPartial,
+        partial: mayStillArrive(catalog?.providers.codex, remembered, codexListPartial),
       });
       const kept =
         remembered !== null &&
@@ -3576,14 +3577,14 @@ export function NewChatLandingScreen() {
               saved: pickedModel,
               defaultModel: claudeDefaultModel,
               models: claudeModelOptions,
-              partial: claudeListPartial,
+              partial: mayStillArrive(catalog?.providers.claude, pickedModel, claudeListPartial),
             })
           : nativeWrapperSelected && nativeAgent?.harness === "codex-native"
             ? resolvePick({
                 saved: pickedModel,
                 defaultModel: codexDefaultModel,
                 models: codexModelOptions,
-                partial: codexListPartial,
+                partial: mayStillArrive(catalog?.providers.codex, pickedModel, codexListPartial),
               })
             : { model: null, missing: null };
       // A pinned native pane routes its MODEL at create too: the terminal

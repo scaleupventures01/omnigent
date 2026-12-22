@@ -393,6 +393,18 @@ export function findPickerRow<T extends NamedRow & { status?: CatalogStatus }>(
 }
 
 /**
+ * Whether a saved pick no row answers to may still be offered by a live list
+ * that has not arrived. One the catalog already marks failed may not.
+ */
+export function mayStillArrive(
+  provider: CatalogProvider | undefined,
+  saved: string | null,
+  loading: boolean,
+): boolean {
+  return loading && findPickerRow(provider?.models ?? [], saved)?.status !== "failed";
+}
+
+/**
  * Which model a session starts on, and whether the picker must say that a
  * remembered pick is gone.
  *
