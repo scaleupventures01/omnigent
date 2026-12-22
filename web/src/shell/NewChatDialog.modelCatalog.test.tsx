@@ -31,6 +31,7 @@ import { useHostWorktrees } from "@/hooks/useHostWorktrees";
 import { useDirectorySessions } from "@/hooks/useDirectorySessions";
 import { useRunnerHealthRegistration } from "@/hooks/RunnerHealthProvider";
 import { setOmnigentHostConfig } from "@/lib/host";
+import { useChatStore } from "@/store/chatStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   cloneCatalog,
@@ -215,7 +216,7 @@ function setupMocks(options: { claude?: HostListRow[]; codex?: HostListRow[] } =
   >);
 }
 
-function renderLanding() {
+function renderLanding(overrides: Partial<ServerInfo> = {}) {
   const info: ServerInfo = {
     accounts_enabled: false,
     single_user: false,
@@ -232,6 +233,7 @@ function renderLanding() {
     harness_install_enabled: false,
     installable_harnesses: [],
     dictation_available: false,
+    ...overrides,
   };
   return render(
     <QueryClientProvider
@@ -645,5 +647,204 @@ describe("a saved bare alias `opus` (contract amendment 3)", () => {
     );
     renderLanding();
     expectKept();
+  });
+});
+
+describe("the in-chat remembered model counts for new sessions (contract amendment 5)", () => {
+  const IN_CHAT_KEY = "omnigent.picker.model";
+  const OPUS = ["opus", "claude-opus-5-6"];
+
+  /** What an earlier in-chat pick leaves behind: the stored key and the store. */
+  function pickedInChat(model: string): void {
+    localStorage.setItem(IN_CHAT_KEY, model);
+    useChatStore.setState({ selectedModel: model });
+  }
+
+  /** The form's own saved value; `undefined` leaves the model key absent. */
+  function formSaved(harness: string, extra: Record<string, string> = {}): void {
+    localStorage.setItem(
+      HARNESS_OPTIONS_KEY,
+      JSON.stringify({ [harness]: { mode: "default", effort: "", ...extra } }),
+    );
+  }
+
+  beforeEach(() => useChatStore.setState({ selectedModel: null, conversationId: null }));
+  afterEach(() => useChatStore.setState({ selectedModel: null }));
+
+  function field(): HTMLElement {
+    return screen.getByTestId("new-chat-landing-config-model");
+  }
+
+  /** Open a form, read field and page, close it, and send. */
+  async function create(agentId = "a1") {
+    openAgentConfig(agentId);
+    const shown = field().textContent ?? "";
+    const page = document.body.textContent ?? "";
+    saveConfig();
+    const sent = (await submitAndReadBody()).model_override as string | undefined;
+    return { shown, page, sent };
+  }
+
+  /** A later new session in the same browser: storage is kept. */
+  function reopen(): void {
+    cleanup();
+    resetLandingDraft();
+    authenticatedFetchMock.mockClear();
+    renderLanding();
+  }
+
+  const forms: [string, Record<string, string> | null][] = [
+    ["absent", null],
+    ["empty", { model: "" }],
+    ['"default"', { model: "default" }],
+  ];
+  for (const [how, extra] of forms) {
+    it(`A5-1. form value ${how}: in-chat opus is shown and sent, no message`, async () => {
+      pickedInChat("opus");
+      if (extra) formSaved("claude-native", extra);
+      renderLanding();
+      const { shown, page, sent } = await create();
+      expect(shown).toContain("Opus 5.6");
+      expect(page).not.toContain("no longer offered");
+      expect(OPUS).toContain(sent);
+    });
+  }
+
+  it("A5-1. an in-chat full Claude id is shown and sent", async () => {
+    pickedInChat("claude-opus-5-6");
+    renderLanding();
+    const { shown, page, sent } = await create();
+    expect(shown).toContain("Opus 5.6");
+    expect(page).not.toContain("no longer offered");
+    expect(OPUS).toContain(sent);
+  });
+
+  it("A5-1. Codex form: an in-chat ChatGPT id is shown and sent", async () => {
+    pickedInChat("gpt-6-sol");
+    renderLanding();
+    const { shown, page, sent } = await create("a2");
+    expect(shown).toContain("gpt-6-sol");
+    expect(page).not.toContain("no longer offered");
+    expect(sent).toBe("gpt-6-sol");
+  });
+
+  const foreign = [
+    { form: "Claude", agent: "a1", inChat: "gpt-6-sol", fallback: "claude-sonnet-5-6" },
+    { form: "Codex", agent: "a2", inChat: "opus", fallback: "gpt-6-astra" },
+  ];
+  for (const { form, agent, inChat, fallback } of foreign) {
+    it(`A5-2. ${form} form, another provider's model in chat: recorded default, no message`, async () => {
+      pickedInChat(inChat);
+      renderLanding();
+      const { page, sent } = await create(agent);
+      expect(page).not.toContain("no longer offered");
+      expect(sent).toBe(fallback);
+    });
+  }
+
+  it("A5-3. choosing Default wins now and next time, and a later in-chat pick counts again", async () => {
+    pickedInChat("opus");
+    renderLanding();
+    openAgentConfig("a1");
+    expect(field()).toHaveTextContent("Opus 5.6");
+    openTrigger(field());
+    fireEvent.click(screen.getByRole("option", { name: /^Default/ }));
+    saveConfig();
+    expect((await submitAndReadBody()).model_override).toBe("claude-sonnet-5-6");
+
+    reopen();
+    expect(localStorage.getItem(IN_CHAT_KEY)).toBe("opus");
+    expect((await create()).sent).toBe("claude-sonnet-5-6");
+
+    // The same model again, so only the act of picking tells the two apart.
+    await useChatStore.getState().setModel("opus");
+    reopen();
+    expect(OPUS).toContain((await create()).sent);
+  });
+
+  it("A5-3. saving the settings without touching the model is not choosing Default", async () => {
+    pickedInChat("opus");
+    renderLanding();
+    openAgentConfig("a1");
+    saveConfig();
+    reopen();
+    expect(OPUS).toContain((await create()).sent);
+  });
+
+  const retired = [
+    { agent: "a1", inChat: "claude-opus-4-8", fallback: "claude-sonnet-5-6", name: "Sonnet 5.6" },
+    { agent: "a2", inChat: "gpt-5.2", fallback: "gpt-6-astra", name: "gpt-6-astra" },
+  ];
+  for (const { agent, inChat, fallback, name } of retired) {
+    it(`A5-4. retired in-chat ${inChat}: the usual message and the recorded default`, async () => {
+      pickedInChat(inChat);
+      renderLanding();
+      const { page, sent } = await create(agent);
+      expect(page).toContain(`${inChat} is no longer offered. This session will use ${name}.`);
+      expect(sent).toBe(fallback);
+    });
+  }
+
+  it("A5-5. Smart Routing on: no model is sent", async () => {
+    pickedInChat("opus");
+    formSaved("claude-native", { routing: "on" });
+    renderLanding({
+      smart_routing_enabled: true,
+      smart_routing_sources: { external: false, oss: true },
+    });
+    selectAgent("a1");
+    const body = await submitAndReadBody();
+    expect(body.cost_control_mode_override).toBe("on");
+    expect(body.model_override).toBeUndefined();
+  });
+
+  it("A5-6. the form's own saved pick wins over the in-chat one", async () => {
+    pickedInChat("opus");
+    formSaved("claude-native", { model: "haiku" });
+    renderLanding();
+    const { shown, sent } = await create();
+    expect(shown).toContain("Haiku 5.5");
+    expect(["haiku", "claude-haiku-5-5"]).toContain(sent);
+  });
+
+  it("A5-7. in-chat fable is kept with a live list that has no Fable row", async () => {
+    setupMocks({ claude: LIVE_CLAUDE_HOST_LIST.filter((m) => m.displayName !== "Fable") });
+    pickedInChat("fable");
+    renderLanding();
+    const { shown, page, sent } = await create();
+    expect(shown).toContain("Fable 5.2");
+    expect(page).not.toContain("no longer offered");
+    expect(sent).toMatch(/^(fable|claude-fable-5-2(\[1m\])?)$/);
+  });
+
+  it("A5-7. in-chat sonnet_5 names the Sonnet 5 model", async () => {
+    catalogEnv.catalog!.providers.claude.default_model = "claude-opus-5-6";
+    pickedInChat("sonnet_5");
+    renderLanding();
+    const { shown, page, sent } = await create();
+    expect(shown).toContain("Sonnet 5.6");
+    expect(page).not.toContain("no longer offered");
+    expect(["sonnet_5", "sonnet", "claude-sonnet-5-6"]).toContain(sent);
+  });
+
+  it("A5-7. in-chat id with a [1m] suffix is kept", async () => {
+    pickedInChat("claude-opus-5-6[1m]");
+    renderLanding();
+    const { shown, page, sent } = await create();
+    expect(shown).toContain("Opus 5.6");
+    expect(page).not.toContain("no longer offered");
+    expect(sent).toMatch(/^(opus|claude-opus-5-6)(\[1m\])?$/);
+  });
+
+  it("A5-7. in-chat alias whose own model failed: an older ok one of the tier, never the failed one", async () => {
+    const claude = catalogEnv.catalog!.providers.claude;
+    const opus = claude.models.find((m) => m.id === "opus")!;
+    claude.models.push({ ...opus, id: "claude-opus-5-5", model: "claude-opus-5-5" });
+    opus.status = "failed";
+    pickedInChat("opus");
+    renderLanding();
+    const { shown, sent } = await create();
+    expect(shown).toContain("Opus 5.5");
+    expect(sent).toBe("claude-opus-5-5");
   });
 });
