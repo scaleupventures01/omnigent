@@ -268,19 +268,19 @@ if [ -f "$data" ]; then
   fi
 
   # Pipeline coverage: QUALIFIED open pipeline value (deals at replied-interested +
-  # proposal-sent) toward the standing pipeline target (config pipelineGoal.target,
-  # $275K), drawn as a bar like the Goal line. "Qualified" deliberately EXCLUDES the
-  # untouched cold leads/prospects: the raw open total is ~95% unqualified cold import
+  # proposal-sent) toward the standing pipeline target (config pipelineGoal.target),
+  # drawn as a bar like the Goal line. "Qualified" deliberately EXCLUDES the
+  # untouched cold leads/prospects: the raw open total is mostly unqualified cold import
   # (vanity). Falls back to the goal target if no pipeline target is cached yet.
   ptarget=$(jq -r '.pipeline.target // empty' "$data" 2>/dev/null)
   [ -z "$ptarget" ] && ptarget="$gt"
   # DO NOT divide this target by 12. Removed 2026-08-04 (Calvin). pipelineGoal.target is a
   # STOCK (qualified open pipeline value standing at any moment), not an annual FLOW, per
-  # "Executive Team/active-goal.json": target 275000, rationale "12 retainer-shaped deals at
-  # ~$23K first-year value each". So 275000/12 does not yield a monthly pipeline goal, it
-  # yields ONE DEAL's first-year value, and the bar then over-reported coverage by 12x
-  # (read 176% at $40,491 when true coverage was 14.7%) and disagreed with the exec-app CEO
-  # tile, which rules its ring-gate on the full 275000 (coveragePct 0.168 same day).
+  # "Executive Team/active-goal.json", which sizes it as a number of retainer-shaped deals
+  # at their first-year value. So a twelfth of it does not yield a monthly pipeline goal, it
+  # yields about ONE DEAL's first-year value, and the bar then over-reports coverage by 12x
+  # and disagrees with the exec-app CEO tile, which rules its ring-gate on the full
+  # target.
   qtotal=$(jq -r '[.pipeline.stages[]? | select(.stage=="REPLIED_INTERESTED" or .stage=="PROPOSAL_SENT") | .value] | add // empty' "$data" 2>/dev/null)
   if [ -n "$qtotal" ] && [ -n "$ptarget" ]; then
     # Bar fill capped at 100%; label shows the true %, so >100% coverage stays visible.
