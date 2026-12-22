@@ -56,6 +56,7 @@ vi.mock("@/lib/agentLabels", async (importOriginal) => ({
 }));
 
 import { BRAIN_HARNESS_LABELS } from "@/lib/agentLabels";
+import { rateLimitLeftDays } from "@/lib/statuslineMetrics";
 import { Composer, composerHarnessLabel, formatModelEffortStatusLabel } from "./ChatPage";
 
 // Pins the visibility rules for the status-line tray under the composer:
@@ -452,8 +453,10 @@ describe("Composer provider usage status", () => {
     expect(glm).toHaveTextContent(/wk\s+23%/);
 
     expect(metrics).toHaveTextContent(/Cash\s+\$8K/);
-    expect(metrics).toHaveTextContent(/Goal\s+75%/);
-    expect(metrics).toHaveTextContent(/Pipeline\s+11%/);
+    // Goal, NT and Pipeline were removed from the bar (Calvin 2026-11-09).
+    expect(metrics).not.toHaveTextContent(/Goal/);
+    expect(metrics).not.toHaveTextContent(/\bNT\b/);
+    expect(metrics).not.toHaveTextContent(/Pipeline/);
   });
 
   it("shows n/a for a missing GLM weekly window without hiding Claude or ChatGPT", async () => {
@@ -469,6 +472,27 @@ describe("Composer provider usage status", () => {
     expect(chatgpt).not.toHaveTextContent(/5h/);
     expect(chatgpt).toHaveTextContent(/wk\s+78%/);
     expect(glm).toHaveTextContent(/5h\s+90%.*wk\s+n\/a/);
+  });
+
+  // Providers stopped reporting a 5h window (Calvin 2026-11-09): hide it, never "5h n/a".
+  it("hides the 5h part for every provider that reports no 5h window", async () => {
+    providerLimits.providers.claude.fiveHour = null as never;
+    providerLimits.providers.glm.fiveHour = null as never;
+    renderComposer();
+
+    const metrics = await screen.findByTestId("omni-metrics");
+    expect(metrics).not.toHaveTextContent(/5h/);
+    expect(within(metrics).getByTestId("provider-usage-claude")).toHaveTextContent(/wk\s+34%/);
+    expect(within(metrics).getByTestId("provider-usage-glm")).toHaveTextContent(/wk\s+23%/);
+  });
+});
+
+describe("rateLimitLeftDays", () => {
+  it("counts days at a day or more and switches to hours under a day", () => {
+    expect(rateLimitLeftDays(2 * 86400 + 5)).toBe("2d");
+    expect(rateLimitLeftDays(86400)).toBe("1d");
+    expect(rateLimitLeftDays(86399)).toBe("23h");
+    expect(rateLimitLeftDays(0)).toBe("now");
   });
 });
 

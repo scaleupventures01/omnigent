@@ -201,15 +201,9 @@ import { copyText } from "@/lib/clipboard";
 import { showToast } from "@/components/ui/toast";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import {
-  displayMetricPercent,
   finiteStatusNumber,
-  formatMoneyComma,
   formatMoneyK,
-  formatSignedMoneyK,
-  metricPercent,
-  progressBar,
   providerUsageWindow,
-  qualifiedPipelineValue,
   rateLimitLeftDays,
   rateLimitLeftHours,
   type ProviderId,
@@ -4139,16 +4133,8 @@ function ComposerStatusLine({
     !!conversationId && contextWindow != null && contextWindow > 0 && tokensUsed != null;
   const showMetrics = statusline != null || providerLimits != null;
 
-  const goalRunrate = statusline?.goal?.runrate ?? statusline?.goal?.current;
-  const goalTarget = statusline?.goal?.target;
-  const goalPercent = metricPercent(goalRunrate, goalTarget);
-  const qualifiedPipeline = qualifiedPipelineValue(statusline);
-  const pipelineTarget = statusline?.pipeline?.target ?? goalTarget;
-  const pipelinePercent = metricPercent(qualifiedPipeline, pipelineTarget);
   const cashValue = statusline?.cash?.value;
   const cashDisplay = statusline?.cash?.display ?? formatMoneyK(cashValue);
-  const ntDaily = statusline?.nt?.daily;
-  const ntPositions = statusline?.nt?.positions;
   const statuslineUpdated =
     statusline?.updated ??
     (finiteStatusNumber(statusline?.capturedAtMs) ? statusline.capturedAtMs / 1000 : undefined);
@@ -4163,14 +4149,6 @@ function ComposerStatusLine({
         : cashValue < 6000
           ? "text-yellow-400"
           : "text-green-400";
-  const nautilusLabel =
-    statusline?.net?.direction === "flat"
-      ? "NT flat"
-      : finiteStatusNumber(ntPositions) && ntPositions === 0
-      ? "NT flat"
-      : finiteStatusNumber(ntPositions) && ntPositions !== 0 && finiteStatusNumber(ntDaily)
-        ? `NT ${formatSignedMoneyK(ntDaily)} ${ntDaily >= 0 ? "▲" : "▼"}`
-        : "NT -";
 
   // Same severity thresholds as the terminal status line: red >=90, yellow >=70.
   const rlUsedClass = (pct: number) =>
@@ -4194,19 +4172,14 @@ function ComposerStatusLine({
         className={cn("flex-none whitespace-nowrap", unavailable && "text-muted-foreground")}
       >
         <strong className="font-semibold">{label}</strong>{" "}
-        {(id !== "chatgpt" || fiveHour != null) && (
+        {/* Providers dropped the 5h window (Calvin 2026-11-09): show it only when one is reported. */}
+        {fiveHour != null && (
           <>
             5h{" "}
-            {fiveHour == null ? (
-              "n/a"
-            ) : (
-              <>
-                <span className={rlUsedClass(fiveHour.usedPercent)}>
-                  {Math.round(fiveHour.usedPercent)}%
-                </span>
-                {` (${rateLimitLeftHours(fiveHour.resetsAt - now / 1000)} left)`}
-              </>
-            )}
+            <span className={rlUsedClass(fiveHour.usedPercent)}>
+              {Math.round(fiveHour.usedPercent)}%
+            </span>
+            {` (${rateLimitLeftHours(fiveHour.resetsAt - now / 1000)} left)`}
             {"  "}
           </>
         )}
@@ -4228,20 +4201,6 @@ function ComposerStatusLine({
   const metricSegments = [
     <span key="cash" className={cn("flex-none whitespace-nowrap", cashClass)}>
       Cash {cashDisplay}
-    </span>,
-    <span key="goal" className="flex-none whitespace-nowrap">
-      Goal {displayMetricPercent(goalPercent)}{" "}
-      <span className="text-green-400">{progressBar(goalPercent)}</span>{" "}
-      {formatMoneyComma(goalRunrate)}/{formatMoneyK(goalTarget)}
-    </span>,
-    <span key="nautilus" className="flex-none whitespace-nowrap">
-      {nautilusLabel}
-    </span>,
-    <span key="pipeline" className="flex-none whitespace-nowrap">
-      Pipeline {displayMetricPercent(pipelinePercent)}{" "}
-      <span className="text-yellow-400">{progressBar(pipelinePercent)}</span>{" "}
-      {formatMoneyK(qualifiedPipeline)}/
-      {formatMoneyK(pipelineTarget)}
     </span>,
     ...providerSegments,
   ];

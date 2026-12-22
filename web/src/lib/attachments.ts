@@ -14,7 +14,10 @@
  * body limit in front of the public hostname.
  */
 
-export type AttachmentCategory = "image" | "pdf" | "archive" | "office" | "text";
+// "file" covers every other type (video, audio, binaries, ...). Calvin
+// 2026-11-11: no type limits; the server delivers these to the agent as files
+// (config filesystem_attachment_allowed_extensions: "*").
+export type AttachmentCategory = "image" | "pdf" | "archive" | "office" | "text" | "file";
 
 const attachmentIds = new WeakMap<File, string>();
 let nextAttachmentId = 0;
@@ -119,31 +122,10 @@ const OFFICE_EXTENSIONS = new Set([
 ]);
 
 /**
- * `accept` value for every attachment file picker. The OS file chooser greys
- * out anything not listed, so Office files and ZIPs must be named here too,
- * by MIME and by extension (macOS matches on either).
+ * `accept` value for every attachment file picker. Empty means the OS file
+ * chooser offers every file (no type limits, Calvin 2026-11-11).
  */
-export const ATTACHMENT_ACCEPT = [
-  "image/*",
-  "application/pdf",
-  "application/zip",
-  "application/x-zip-compressed",
-  ".zip",
-  "text/*",
-  "application/json",
-  "application/msword",
-  "application/rtf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.ms-excel",
-  "application/vnd.ms-powerpoint",
-  "application/vnd.oasis.opendocument.text",
-  "application/vnd.oasis.opendocument.spreadsheet",
-  "application/vnd.oasis.opendocument.presentation",
-  ...OFFICE_EXTENSIONS,
-  ...TEXT_CODE_EXTENSIONS,
-].join(",");
+export const ATTACHMENT_ACCEPT = "";
 
 function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf(".");
@@ -189,7 +171,7 @@ export function classifyAttachment(file: File): AttachmentCategory | null {
   ) {
     return "text";
   }
-  return null;
+  return "file";
 }
 
 export interface AttachmentValidation {
@@ -208,14 +190,6 @@ export function validateAttachments(files: File[]): AttachmentValidation {
   const errors: string[] = [];
 
   for (const file of files) {
-    const name = file.name || "file";
-    const category = classifyAttachment(file);
-    if (category === null) {
-      errors.push(
-        `"${name}" can't be attached — only images, PDF, ZIP, Office, and text/code files are supported.`,
-      );
-      continue;
-    }
     accepted.push(file);
   }
 

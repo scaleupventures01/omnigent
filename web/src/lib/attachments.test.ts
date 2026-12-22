@@ -44,15 +44,16 @@ describe("classifyAttachment", () => {
     expect(classifyAttachment(makeFile("data.csv", "application/vnd.ms-excel"))).toBe("text");
   });
 
-  it("rejects office/binary types", () => {
+  it("classifies office, archives, and every other type", () => {
     const pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
     expect(classifyAttachment(makeFile("deck.pptx", pptx))).toBe("office");
     expect(classifyAttachment(makeFile("deck.pptx", ""))).toBe("office");
     expect(classifyAttachment(makeFile("a.xls", "application/vnd.ms-excel"))).toBe("office");
     expect(classifyAttachment(makeFile("a.zip", "application/zip"))).toBe("archive");
     expect(classifyAttachment(makeFile("a.zip", ""))).toBe("archive");
-    expect(classifyAttachment(makeFile("a.bin", "application/octet-stream"))).toBeNull();
-    expect(classifyAttachment(makeFile("a.mp4", "video/mp4"))).toBeNull();
+    expect(classifyAttachment(makeFile("a.bin", "application/octet-stream"))).toBe("file");
+    expect(classifyAttachment(makeFile("a.mp4", "video/mp4"))).toBe("file");
+    expect(classifyAttachment(makeFile("a.mov", "video/quicktime"))).toBe("file");
   });
 });
 
@@ -64,11 +65,11 @@ describe("validateAttachments", () => {
     expect(errors).toHaveLength(0);
   });
 
-  it("rejects unsupported types with a message", () => {
-    const { accepted, errors } = validateAttachments([makeFile("a.mp4", "video/mp4")]);
-    expect(accepted).toHaveLength(0);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("a.mp4");
+  it("has no type limit: a video is accepted", () => {
+    const clip = makeFile("a.mp4", "video/mp4");
+    const { accepted, errors } = validateAttachments([clip]);
+    expect(accepted).toEqual([clip]);
+    expect(errors).toHaveLength(0);
   });
 
   it("has no size limit: a 200 MB image is accepted", () => {
@@ -78,12 +79,12 @@ describe("validateAttachments", () => {
     expect(errors).toHaveLength(0);
   });
 
-  it("partitions a mixed batch into accepted + errors", () => {
+  it("accepts a mixed batch whole", () => {
     const ok = makeFile("a.png", "image/png");
-    const badType = makeFile("a.mp4", "video/mp4");
+    const clip = makeFile("a.mp4", "video/mp4");
     const bigPdf = makeFile("big.pdf", "application/pdf", 200 * MB);
-    const { accepted, errors } = validateAttachments([ok, badType, bigPdf]);
-    expect(accepted).toEqual([ok, bigPdf]);
-    expect(errors).toHaveLength(1);
+    const { accepted, errors } = validateAttachments([ok, clip, bigPdf]);
+    expect(accepted).toEqual([ok, clip, bigPdf]);
+    expect(errors).toHaveLength(0);
   });
 });
