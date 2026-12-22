@@ -249,7 +249,8 @@ export function resolvePick({
 }: {
   saved: string | null;
   defaultModel: string | null;
-  models: readonly Pick<CatalogModel, "id" | "model" | "status">[];
+  // The rows the picker shows. A live row may not say which model it runs.
+  models: readonly Pick<PickerRow, "id" | "model" | "status">[];
 }): { model: string | null; missing: string | null } {
   if (models.length === 0) return { model: saved || defaultModel, missing: null };
   const listed = (value: string) => models.some((row) => row.id === value || row.model === value);
