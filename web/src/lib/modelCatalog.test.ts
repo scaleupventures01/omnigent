@@ -152,9 +152,17 @@ describe("modelLabel", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("no longer ships the typed GLM option list", async () => {
-    const glm = (await import("@/lib/glmModels").catch(() => ({}))) as Record<string, unknown>;
-    expect(glm).not.toHaveProperty("GLM_MODEL_OPTIONS");
+  it("no longer ships the typed GLM option list", () => {
+    // GLM_MODEL_OPTIONS is gone: the module is deleted, or what is left of it
+    // exports nothing by that name. (Read from the source on purpose: an
+    // import of a deleted module would fail the whole file.)
+    const file = fileURLToPath(new URL("../lib/glmModels.ts", import.meta.url));
+    if (!existsSync(file)) return;
+    const code = readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    expect(code).not.toMatch(/export\s+(?:const|let|var|function)\s+GLM_MODEL_OPTIONS\b/);
+    expect(code).not.toMatch(/\bGLM_MODEL_OPTIONS\b/);
   });
 });
 

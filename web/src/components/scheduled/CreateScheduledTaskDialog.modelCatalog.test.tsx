@@ -4,15 +4,10 @@
 // hooks/useModelCatalog.test.tsx).
 
 import type * as NativeCodingAgentsModule from "@/lib/nativeCodingAgents";
-import type * as ScheduledTasksApiModule from "@/lib/scheduledTasksApi";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CreateScheduledTaskDialog,
-  isInsidePopper,
-  shouldGuardDialogDismiss,
-} from "./CreateScheduledTaskDialog";
+import { CreateScheduledTaskDialog } from "./CreateScheduledTaskDialog";
 import * as agentsHook from "@/hooks/useAvailableAgents";
 import * as hostsHook from "@/hooks/useHosts";
 import * as scheduledHooks from "@/hooks/useScheduledTasks";
@@ -220,6 +215,8 @@ describe("scheduled task model picker (catalog contract)", () => {
     renderDialog();
     const names = modelOptionNames();
     expect(names.some((name) => name.includes("99"))).toBe(false);
-    expect(names.find((name) => name.includes("Haiku 9"))).toContain("not tested yet");
+    const notTested = names.find((name) => name.includes("Haiku 9"));
+    expect(notTested, "the not_tested model claude-haiku-9 is offered").toBeDefined();
+    expect(notTested).toContain("not tested yet");
   });
 });

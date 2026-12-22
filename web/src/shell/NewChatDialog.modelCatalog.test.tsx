@@ -31,7 +31,6 @@ import { useHostWorktrees } from "@/hooks/useHostWorktrees";
 import { useDirectorySessions } from "@/hooks/useDirectorySessions";
 import { useRunnerHealthRegistration } from "@/hooks/RunnerHealthProvider";
 import { setOmnigentHostConfig } from "@/lib/host";
-import { setPendingInitialPrompt } from "@/store/chatStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   cloneCatalog,
@@ -121,8 +120,16 @@ const useAvailableAgentsMock = vi.mocked(useAvailableAgents);
 
 const HARNESS_OPTIONS_KEY = "omnigent:last-mode-by-harness";
 const CATALOG_STORAGE_KEY = "omnigent.modelCatalog.v1";
+// The last agent picked, read on mount (see lib/agentPreferences). The GLM
+// agent is not a harness row, so a test selects it before the first render.
+const LAST_AGENT_KEY = "omnigent:last-agent-id";
 
-type HostListRow = { id: string; model: string; displayName: string; isDefault: boolean };
+interface HostListRow {
+  id: string;
+  model: string;
+  displayName: string;
+  isDefault: boolean;
+}
 
 /** The live list with another row marked as the host's default. */
 function withDefault<T extends { id: string }>(rows: T[], id: string): T[] {
@@ -248,7 +255,13 @@ function selectAgent(agentId: string): void {
   fireEvent.click(screen.getByTestId(`new-chat-landing-agent-${agentId}`));
 }
 
+/** Call between setupMocks() and renderLanding(): the screen opens on the GLM agent. */
+function openOnGlm(): void {
+  localStorage.setItem(LAST_AGENT_KEY, "a3");
+}
+
 function openAgentConfig(agentId: string): void {
+  if (agentId === "a3") return;
   selectAgent(agentId);
   fireEvent.click(screen.getByTestId("new-chat-landing-config-gear"));
 }
@@ -340,8 +353,9 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
   });
 
   it("2. GLM rows come from the catalog: GLM 5.4 and a pretend passing model show, a failed one does not", () => {
+    openOnGlm();
     renderLanding();
-    openAgentConfig("a3");
+    fireEvent.click(screen.getByTestId("new-chat-landing-config-gear"));
     const names = modelOptionTexts();
     expect(names).toEqual(
       expect.arrayContaining(["GLM 5.4", "GLM 5.3", "GLM 5.3 Flash", "GLM 5 Turbo", "GLM 7 Nova"]),
@@ -387,8 +401,8 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
       claude: withDefault(LIVE_CLAUDE_HOST_LIST, "opus"),
       codex: withDefault(LIVE_CODEX_HOST_LIST, "gpt-6.3-astra"),
     });
+    openOnGlm();
     renderLanding();
-    selectAgent("a3");
     expect((await submitAndReadBody()).model_override).toBe("glm-5.3");
   });
 
@@ -411,8 +425,8 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
     cleanup();
 
     setupMocks();
+    openOnGlm();
     renderLanding();
-    selectAgent("a3");
     expect((await submitAndReadBody()).model_override).toBe("glm-7-nova");
   });
 
@@ -447,11 +461,17 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
     expect(screen.queryByText("Models unavailable")).toBeNull();
     saveConfig();
 
-    // What the hook hands back for the HTML answer: the stored copy (see
-    // hooks/useModelCatalog.test.tsx). The picker must list it.
     catalogEnv.catalog = JSON.parse(localStorage.getItem(CATALOG_STORAGE_KEY) ?? "null");
-    openAgentConfig("a3");
+    cleanup();
+    resetLandingDraft();
+    // Reopen on the GLM agent. What the hook hands back for the HTML answer is
+    // the stored copy (see hooks/useModelCatalog.test.tsx): the picker must
+    // list it.
+    localStorage.setItem(LAST_AGENT_KEY, "a3");
+    renderLanding();
+    fireEvent.click(screen.getByTestId("new-chat-landing-config-gear"));
     expect(modelOptionTexts()).toEqual(expect.arrayContaining(["GLM 5.4", "GLM 5.3"]));
+    saveConfig();
 
     const body = await submitAndReadBody();
     expect(body.agent_id).toBe("a3");
