@@ -8,14 +8,15 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
  * own, so a crash on boot cannot become a reload loop.
  */
 export class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state: { error: Error | null } = { error: null };
+  override state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     try {
+      // oxlint-disable-next-line eslint/no-restricted-globals -- The last-resort report goes straight to the page origin.
       void fetch("/__client-error", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -34,7 +35,7 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, { error
     }
   }
 
-  render() {
+  override render() {
     if (!this.state.error) return this.props.children;
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">

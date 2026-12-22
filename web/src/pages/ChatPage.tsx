@@ -4087,6 +4087,7 @@ function ComposerStatusLine({
     async function loadStatusline() {
       setNow(Date.now());
       try {
+        // oxlint-disable-next-line eslint/no-restricted-globals -- This lookup uses the page origin.
         const response = await fetch("/__metrics/statusline", { cache: "no-store" });
         if (!response.ok) return;
         const data = (await response.json()) as StatuslineData;
@@ -4099,6 +4100,7 @@ function ComposerStatusLine({
     async function loadRateLimits() {
       setNow(Date.now());
       try {
+        // oxlint-disable-next-line eslint/no-restricted-globals -- This lookup uses the page origin.
         const response = await fetch("/__metrics/ratelimits", { cache: "no-store" });
         if (!response.ok) {
           if (mounted) setProviderLimits(null);
@@ -4158,7 +4160,7 @@ function ComposerStatusLine({
   const rlUsedClass = (pct: number) =>
     pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : undefined;
 
-  const providerDefinitions: ReadonlyArray<{ id: ProviderId; label: string }> = [
+  const providerDefinitions: readonly { id: ProviderId; label: string }[] = [
     { id: "claude", label: "Claude" },
     { id: "chatgpt", label: "ChatGPT" },
     { id: "glm", label: "GLM" },
