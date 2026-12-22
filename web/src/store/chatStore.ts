@@ -103,6 +103,13 @@ import { uploadFile } from "@/lib/filesApi";
 import type { ActiveResponse } from "./types";
 import { supportsEffortControl } from "@/lib/sessionCapabilities";
 import { isClaudeNativeModel } from "@/lib/claudeNativeModels";
+import { clearChosenDefaults } from "@/lib/modePreferences";
+import {
+  loadPickerPref,
+  PICKER_PREF_EFFORT_KEY,
+  PICKER_PREF_MODEL_KEY,
+  savePickerPref,
+} from "@/lib/pickerPreferences";
 import { isCodexNativeModel } from "@/lib/codexNativeModels";
 import { codexPlanModeFromSession } from "@/lib/codexPlanMode";
 import { getCurrentAuthorId } from "@/lib/identity";
@@ -1033,28 +1040,6 @@ const STREAM_RECONNECT_MAX_MS = 5_000;
 // of trusting them forever, so a truly deleted/invalid conversation still
 // gives up rather than polling it forever.
 const MAX_TRANSIENT_404_RETRIES = 10;
-
-// Sticky picker prefs — persisted so a new chat inherits the user's
-// last pick across reloads and across sessions.
-const PICKER_PREF_EFFORT_KEY = "omnigent.picker.effort";
-const PICKER_PREF_MODEL_KEY = "omnigent.picker.model";
-
-function loadPickerPref(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function savePickerPref(key: string, value: string | null): void {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch {
-    // Ignore — running without storage just means prefs don't survive reload.
-  }
-}
 
 // Bumped by every explicit model pick, so a PATCH that resolves out of order can
 // tell whether its canonicalization is still the newest choice. A conversation-id
@@ -2063,6 +2048,9 @@ export const useChatStore = create<ChatState>((_rootSet, get) => ({
     const pickRevision = modelPickRevision;
     setActive({ selectedModel: model, sessionModelOverride: model });
     savePickerPref(PICKER_PREF_MODEL_KEY, model);
+    // A model picked in a chat counts again for new sessions, also after the
+    // new-session form was set to Default.
+    if (model !== null) clearChosenDefaults();
     const { conversationId } = get();
     if (conversationId) {
       const session = await updateSession(conversationId, { modelOverride: model });

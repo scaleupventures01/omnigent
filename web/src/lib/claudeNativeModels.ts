@@ -1,8 +1,10 @@
 /**
- * Claude-native model picker options: Claude Code's version-agnostic
- * aliases (not pinned IDs), so `/model opus` resolves to the latest
- * installed Opus — the list never drifts when a version retires, and the
- * ucode `ANTHROPIC_DEFAULT_*_MODEL` env pins redirect the same alias.
+ * Claude Code's version-agnostic model aliases (not pinned IDs), so
+ * `/model opus` resolves to the latest installed Opus. The ucode
+ * `ANTHROPIC_DEFAULT_*_MODEL` env pins redirect the same alias.
+ *
+ * For matching only. Which model an alias runs is read from the live row
+ * (see `lib/modelCatalog.ts`), so this list carries no label and no version.
  *
  * Lives in a leaf module (no React / store imports) so both the picker UI
  * (`ChatPage`) and the store (`chatStore`) can read it without a circular
@@ -10,19 +12,21 @@
  */
 export const CLAUDE_NATIVE_MODELS = [
   // Ordered by capability tier, most powerful first.
-  { id: "fable", label: "Fable" },
-  { id: "opus", label: "Opus" },
-  // The "sonnet" alias stays pinned to the workspace's existing default
-  // Sonnet (4.6); relabelled from the bare "Sonnet" only so it reads
-  // unambiguously next to the opt-in row below. Its model binding is
-  // unchanged — picking this row resolves exactly as it did before.
-  { id: "sonnet", label: "Sonnet 4.6" },
-  // Newer Sonnet, offered as an explicit opt-in via Claude Code's one
-  // custom /model slot (ANTHROPIC_CUSTOM_MODEL_OPTION) — not a family
-  // alias, and it does NOT change the default "sonnet" binding above.
-  { id: "sonnet_5", label: "Sonnet 5" },
-  { id: "haiku", label: "Haiku" },
+  "fable",
+  "opus",
+  "sonnet",
+  // Claude Code's one custom /model slot (ANTHROPIC_CUSTOM_MODEL_OPTION), not
+  // a family alias.
+  "sonnet_5",
+  "haiku",
 ] as const;
+
+/**
+ * Whether `model`, already lower-cased, is one of the alias ids above.
+ */
+export function isClaudeNativeAlias(model: string): boolean {
+  return CLAUDE_NATIVE_MODELS.some((id) => id === model);
+}
 
 /**
  * Is `model` something a Claude Code (claude-native) session can actually
@@ -46,5 +50,5 @@ export const CLAUDE_NATIVE_MODELS = [
 export function isClaudeNativeModel(model: string | null | undefined): boolean {
   if (model == null) return false;
   const id = model.toLowerCase();
-  return CLAUDE_NATIVE_MODELS.some((m) => m.id === id) || id.includes("claude");
+  return isClaudeNativeAlias(id) || id.includes("claude");
 }

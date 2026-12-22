@@ -2,12 +2,11 @@
 //
 // A deliberately lightweight, scheduled-dialog-local picker rather than the
 // interactive NewChatDialog's 26-prop HarnessConfigModal (which is bound to
-// smart-routing / cost-control / per-turn dynamic model loading — all
+// smart-routing / cost-control / per-turn dynamic model loading, all
 // disproportionate for a saved scheduled task). It reuses the SHARED source of
-// truth for the option lists: CLAUDE_NATIVE_MODELS (the version-agnostic model
-// aliases) and CLAUDE_NATIVE_EFFORTS + the MODEL_SELECT_DEFAULT /
-// EFFORT_SELECT_NONE sentinels from HarnessConfigControls, so the choices never
-// drift from the interactive dialog.
+// truth for the effort list: CLAUDE_NATIVE_EFFORTS plus the MODEL_SELECT_DEFAULT /
+// EFFORT_SELECT_NONE sentinels from HarnessConfigControls. Its model rows are
+// the served model catalog's, the same list every other picker reads.
 //
 // The parent gates rendering on the selected agent's capability
 // (nativeAgentHasCapability(agent, "permissionMode") — the Claude-native flag
@@ -29,13 +28,14 @@ import {
   EFFORT_SELECT_NONE,
   MODEL_SELECT_DEFAULT,
 } from "@/components/HarnessConfigControls";
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
-import { useHostModelOptions } from "@/hooks/useHosts";
+import { findPickerRow, pickerOptions, savedModel, type PickerRow } from "@/lib/modelCatalog";
 
 export function ModelEffortFields({
   model,
   effort,
-  hostId,
+  rows,
+  defaultLabel,
+  notice,
   onModelChange,
   onEffortChange,
   onSelectOpenChange,
@@ -44,34 +44,28 @@ export function ModelEffortFields({
   model: string;
   /** Selected reasoning effort, or "" = agent default. */
   effort: string;
-  /** Pinned host id, or "" when unset (task resolves a host at fire time). */
-  hostId: string;
+  /** The model rows: the served catalog's, then a pinned host's own. */
+  rows: readonly PickerRow[];
+  /** What the unselected row reads. */
+  defaultLabel: string;
+  /** Said when the recorded default is no longer offered; null otherwise. */
+  notice: string | null;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: string) => void;
   /** Forwarded to each Select's onOpenChange so the parent Dialog can keep an
    * open dropdown from dismissing the whole modal. */
   onSelectOpenChange?: (open: boolean) => void;
 }) {
-  // When a host is pinned, use its live-resolved model options (mirrors the
-  // interactive dialog on a connected host). With no host pinned — the common
-  // case, since scheduled tasks resolve a host at fire time — fall back to the
-  // static Claude aliases so the picker is always populated.
-  const { data: hostModelOptions } = useHostModelOptions(
-    hostId === "" ? null : hostId,
-    "claude-native",
-    hostId !== "",
-  );
-  const modelOptions =
-    hostModelOptions && hostModelOptions.length > 0
-      ? hostModelOptions.map((o) => ({ id: o.id, label: o.displayName ?? o.id }))
-      : CLAUDE_NATIVE_MODELS.map((m) => ({ id: m.id, label: m.label }));
+  // A saved task keeps the model it was saved with, listed or not.
+  const modelOptions = pickerOptions(rows, model);
+  const modelValue = findPickerRow(rows, model)?.id ?? savedModel(model) ?? "";
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 sm:gap-6" data-testid="task-model-effort-row">
       <div className="flex w-full min-w-0 flex-col gap-1.5" data-testid="task-model-control">
         <Label htmlFor="task-model">Model</Label>
         <Select
-          value={model === "" ? MODEL_SELECT_DEFAULT : model}
+          value={modelValue === "" ? MODEL_SELECT_DEFAULT : modelValue}
           onValueChange={(v) => onModelChange(v === MODEL_SELECT_DEFAULT ? "" : v)}
           onOpenChange={onSelectOpenChange}
         >
@@ -83,7 +77,7 @@ export function ModelEffortFields({
             align="start"
             className="w-(--radix-select-trigger-width)"
           >
-            <SelectItem value={MODEL_SELECT_DEFAULT}>Default</SelectItem>
+            <SelectItem value={MODEL_SELECT_DEFAULT}>{defaultLabel}</SelectItem>
             {modelOptions.map((m) => (
               <SelectItem key={m.id} value={m.id}>
                 {m.label}
@@ -91,6 +85,15 @@ export function ModelEffortFields({
             ))}
           </SelectContent>
         </Select>
+        {notice && (
+          <p
+            role="status"
+            data-testid="task-model-notice"
+            className="text-sm text-muted-foreground"
+          >
+            {notice}
+          </p>
+        )}
       </div>
 
       <div className="flex w-full min-w-0 flex-col gap-1.5" data-testid="task-effort-control">

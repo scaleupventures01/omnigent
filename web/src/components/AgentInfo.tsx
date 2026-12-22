@@ -51,13 +51,14 @@ import { ModelValueCombobox } from "@/components/ModelValueCombobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { capitalizeAgentName } from "@/lib/agentLabels";
 import { coercePolicyParams } from "@/lib/policyParams";
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { policyModelValues } from "@/lib/modelCatalog";
 import { agentRootName } from "@/lib/forkHarness";
 import { nativeCodingAgentForAgentName } from "@/lib/nativeCodingAgents";
 import { copyText } from "@/lib/clipboard";
 import { useChatStore } from "@/store/chatStore";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { useSessionHostVersion } from "@/hooks/RunnerHealthProvider";
+import { useModelCatalog } from "@/hooks/useModelCatalog";
 
 const MCP_SERVERS_UPDATED_TOAST = (
   <span className="text-ui">MCP servers updated. Restart the session to apply changes.</span>
@@ -260,6 +261,7 @@ function AddPolicyDialog({
   const [paramError, setParamError] = useState<string | null>(null);
   const addPolicy = useAddPolicy(sessionId);
   const codexModelOptions = useChatStore((s) => s.codexModelOptions);
+  const { catalog } = useModelCatalog();
 
   const entry = registry.find((r) => r.handler === selected);
   const rawSchema = entry?.params_schema as
@@ -279,13 +281,12 @@ function AddPolicyDialog({
       }
     | null
     | undefined;
-  const modelIds = useMemo(() => {
-    const ids: string[] = CLAUDE_NATIVE_MODELS.map((m) => m.id);
-    for (const opt of codexModelOptions) {
-      if (opt.id && !ids.includes(opt.id)) ids.push(opt.id);
-    }
-    return ids;
-  }, [codexModelOptions]);
+  // The served catalog's Claude rows, then whatever the session's own list adds,
+  // each as a value the server's substring rule can match.
+  const modelIds = useMemo(
+    () => policyModelValues(catalog?.providers.claude, codexModelOptions),
+    [catalog, codexModelOptions],
+  );
   const properties = useMemo(() => {
     const props = rawSchema?.properties ?? {};
     if (!modelIds.length) return props;

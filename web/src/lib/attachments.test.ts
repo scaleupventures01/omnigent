@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  ATTACHMENT_SIZE_LIMITS_MB,
+  ATTACHMENT_ACCEPT,
   attachmentKey,
   classifyAttachment,
   validateAttachments,
@@ -45,44 +45,69 @@ describe("classifyAttachment", () => {
     expect(classifyAttachment(makeFile("data.csv", "application/vnd.ms-excel"))).toBe("text");
   });
 
-  it("rejects office/binary types", () => {
+  it("classifies office, archives, and every other type", () => {
     const pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-    expect(classifyAttachment(makeFile("deck.pptx", pptx))).toBeNull();
-    expect(classifyAttachment(makeFile("a.zip", "application/zip"))).toBeNull();
-    expect(classifyAttachment(makeFile("a.bin", "application/octet-stream"))).toBeNull();
-    expect(classifyAttachment(makeFile("a.mp4", "video/mp4"))).toBeNull();
+    expect(classifyAttachment(makeFile("deck.pptx", pptx))).toBe("office");
+    expect(classifyAttachment(makeFile("deck.pptx", ""))).toBe("office");
+    expect(classifyAttachment(makeFile("a.xls", "application/vnd.ms-excel"))).toBe("office");
+    expect(classifyAttachment(makeFile("a.zip", "application/zip"))).toBe("archive");
+    expect(classifyAttachment(makeFile("a.zip", ""))).toBe("archive");
+    expect(classifyAttachment(makeFile("a.bin", "application/octet-stream"))).toBe("file");
+    expect(classifyAttachment(makeFile("a.mp4", "video/mp4"))).toBe("file");
+    expect(classifyAttachment(makeFile("a.mov", "video/quicktime"))).toBe("file");
   });
 });
 
 describe("validateAttachments", () => {
-  it("accepts supported files within their size limit", () => {
+  it("accepts supported files", () => {
     const files = [makeFile("a.png", "image/png"), makeFile("a.pdf", "application/pdf")];
     const { accepted, errors } = validateAttachments(files);
     expect(accepted).toHaveLength(2);
     expect(errors).toHaveLength(0);
   });
 
-  it("rejects unsupported types with a message", () => {
-    const pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-    const { accepted, errors } = validateAttachments([makeFile("deck.pptx", pptx)]);
-    expect(accepted).toHaveLength(0);
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toContain("deck.pptx");
+  it("has no type limit: a video is accepted", () => {
+    const clip = makeFile("a.mp4", "video/mp4");
+    const { accepted, errors } = validateAttachments([clip]);
+    expect(accepted).toEqual([clip]);
+    expect(errors).toHaveLength(0);
   });
 
-  it("rejects files over their per-type size limit", () => {
-    const bigImage = makeFile("huge.png", "image/png", ATTACHMENT_SIZE_LIMITS_MB.image * MB + 1);
+  it("has no size limit: a 200 MB image is accepted", () => {
+    const bigImage = makeFile("huge.png", "image/png", 200 * MB);
     const { accepted, errors } = validateAttachments([bigImage]);
-    expect(accepted).toHaveLength(0);
-    expect(errors[0]).toContain("too large");
+    expect(accepted).toEqual([bigImage]);
+    expect(errors).toHaveLength(0);
   });
 
-  it("partitions a mixed batch into accepted + errors", () => {
+  it("accepts a mixed batch whole", () => {
     const ok = makeFile("a.png", "image/png");
-    const badType = makeFile("a.zip", "application/zip");
-    const tooBig = makeFile("big.pdf", "application/pdf", ATTACHMENT_SIZE_LIMITS_MB.pdf * MB + 1);
-    const { accepted, errors } = validateAttachments([ok, badType, tooBig]);
-    expect(accepted).toEqual([ok]);
-    expect(errors).toHaveLength(2);
+    const clip = makeFile("a.mp4", "video/mp4");
+    const bigPdf = makeFile("big.pdf", "application/pdf", 200 * MB);
+    const { accepted, errors } = validateAttachments([ok, clip, bigPdf]);
+    expect(accepted).toEqual([ok, clip, bigPdf]);
+    expect(errors).toHaveLength(0);
+  });
+
+  it("any file type attaches: the pickers offer every file and reject none", () => {
+    // November behaviour stays (infra#806): no type limits. An empty `accept`
+    // is what makes the OS chooser list every file; validation then lets each
+    // one through, whatever its MIME type or extension.
+    expect(ATTACHMENT_ACCEPT).toBe("");
+    const odd = [
+      makeFile("plan.dwg", "application/acad"),
+      makeFile("disk.iso", "application/x-iso9660-image"),
+      makeFile("notes", ""),
+      makeFile("dump.sql", ""),
+      makeFile("ring.wav", "audio/wav"),
+      makeFile("clip.webm", "video/webm"),
+      makeFile("font.woff2", "font/woff2"),
+      makeFile("app.apk", "application/vnd.android.package-archive"),
+      makeFile("db.sqlite", "application/vnd.sqlite3"),
+      makeFile("model.bin", "application/octet-stream"),
+    ];
+    const { accepted, errors } = validateAttachments(odd);
+    expect(accepted).toEqual(odd);
+    expect(errors).toEqual([]);
   });
 });

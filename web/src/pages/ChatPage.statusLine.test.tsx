@@ -4,7 +4,7 @@ import type * as UseHostsModule from "@/hooks/useHosts";
 import type * as RunnerHealthProviderModule from "@/hooks/RunnerHealthProvider";
 import type * as AgentLabelsModule from "@/lib/agentLabels";
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useChatStore } from "@/store/chatStore";
@@ -56,6 +56,7 @@ vi.mock("@/lib/agentLabels", async (importOriginal) => ({
 }));
 
 import { BRAIN_HARNESS_LABELS } from "@/lib/agentLabels";
+import { rateLimitLeftDays } from "@/lib/statuslineMetrics";
 import { Composer, composerHarnessLabel, formatModelEffortStatusLabel } from "./ChatPage";
 
 // Pins the visibility rules for the status-line tray under the composer:
@@ -358,6 +359,161 @@ describe("Composer status line (branch + context ring)", () => {
 
     expect(screen.queryByTestId("host-badge")).toBeNull();
     expect(screen.getByTestId("composer-git-branch")).toBeInTheDocument();
+  });
+});
+
+describe("Composer provider usage status", () => {
+  const businessMetrics = {
+    capturedAtMs: Date.now(),
+    cash: { display: "$8K" },
+    goal: { percent: 50, current: 1_000, target: 2_000 },
+    net: { direction: "flat" },
+    pipeline: { percent: 10, current: 4_000, target: 40_000 },
+  };
+
+  const completeProviderLimits = () => ({
+    capturedAtMs: Date.now(),
+    providers: {
+      claude: {
+        fiveHour: { usedPercent: 12, resetsAt: 1_800_000_000 },
+        weekly: { usedPercent: 34, resetsAt: 1_800_086_400 },
+      },
+      chatgpt: {
+        fiveHour: null,
+        weekly: { usedPercent: 78, resetsAt: 1_800_086_400 },
+      },
+      glm: {
+        fiveHour: { usedPercent: 90, resetsAt: 1_800_000_000 },
+        weekly: { usedPercent: 23, resetsAt: 1_800_086_400 },
+      },
+    },
+  });
+
+  let providerLimits: ReturnType<typeof completeProviderLimits>;
+
+  beforeEach(() => {
+    providerLimits = completeProviderLimits();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.endsWith("/__metrics/ratelimits") ? providerLimits : businessMetrics;
+        return {
+          ok: true,
+          json: async () => body,
+        } as Response;
+      }),
+    );
+    useChatStore.setState({
+      conversationId: "conv_test",
+      skills: [],
+      contextWindow: null,
+      tokensUsed: null,
+      sessionCostUsd: null,
+      gitBranch: null,
+      llmModel: null,
+      selectedModel: null,
+      selectedEffort: null,
+      codexModelOptions: [],
+      codexPlanMode: false,
+      nativeVendorOwnsModel: false,
+      sessionHarness: null,
+      subAgentName: null,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows headed Claude, ChatGPT, and GLM usage sections in order with their own windows", async () => {
+    renderComposer();
+
+    const metrics = await screen.findByTestId("omni-metrics");
+    const claude = within(metrics).getByTestId("provider-usage-claude");
+    const chatgpt = within(metrics).getByTestId("provider-usage-chatgpt");
+    const glm = within(metrics).getByTestId("provider-usage-glm");
+
+    expect(within(claude).getByText("Claude")).toBeVisible();
+    expect(within(chatgpt).getByText("ChatGPT")).toBeVisible();
+    expect(within(glm).getByText("GLM")).toBeVisible();
+    expect(claude.compareDocumentPosition(chatgpt) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(chatgpt.compareDocumentPosition(glm) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+    expect(claude).toHaveTextContent(/5h\s+12%/);
+    expect(claude).toHaveTextContent(/wk\s+34%/);
+    expect(chatgpt).not.toHaveTextContent(/5h/);
+    expect(chatgpt).toHaveTextContent(/wk\s+78%/);
+    expect(glm).toHaveTextContent(/5h\s+90%/);
+    expect(glm).toHaveTextContent(/wk\s+23%/);
+
+    expect(metrics).toHaveTextContent(/Cash\s+\$8K/);
+    // Goal, NT and Pipeline were removed from the bar (Calvin 2026-11-09).
+    expect(metrics).not.toHaveTextContent(/Goal/);
+    expect(metrics).not.toHaveTextContent(/\bNT\b/);
+    expect(metrics).not.toHaveTextContent(/Pipeline/);
+  });
+
+  it("November behaviour stays: Cash and provider usage, no Goal, NT or Pipeline", async () => {
+    // The business feed still carries goal, net and pipeline (see
+    // businessMetrics above). The bar shows Cash beside the provider usage and
+    // none of the three removed tiles, not even their own numbers.
+    renderComposer();
+
+    const metrics = await screen.findByTestId("omni-metrics");
+    expect(metrics).toHaveTextContent(/Cash\s+\$8K/);
+    for (const id of ["provider-usage-claude", "provider-usage-chatgpt", "provider-usage-glm"]) {
+      expect(within(metrics).getByTestId(id)).toBeVisible();
+    }
+    expect(metrics).not.toHaveTextContent(/Goal/);
+    expect(metrics).not.toHaveTextContent(/\bNT\b/);
+    expect(metrics).not.toHaveTextContent(/Pipeline/);
+    expect(metrics).not.toHaveTextContent(/50%/);
+    expect(metrics).not.toHaveTextContent(/1,?000/);
+    expect(metrics).not.toHaveTextContent(/2,?000/);
+    expect(metrics).not.toHaveTextContent(/10%/);
+    expect(metrics).not.toHaveTextContent(/flat/i);
+  });
+
+  it("shows n/a for a missing GLM weekly window without hiding Claude or ChatGPT", async () => {
+    providerLimits.providers.glm.weekly = null as never;
+    renderComposer();
+
+    const metrics = await screen.findByTestId("omni-metrics");
+    const claude = within(metrics).getByTestId("provider-usage-claude");
+    const chatgpt = within(metrics).getByTestId("provider-usage-chatgpt");
+    const glm = within(metrics).getByTestId("provider-usage-glm");
+
+    expect(claude).toHaveTextContent(/5h\s+12%.*wk\s+34%/);
+    expect(chatgpt).not.toHaveTextContent(/5h/);
+    expect(chatgpt).toHaveTextContent(/wk\s+78%/);
+    expect(glm).toHaveTextContent(/5h\s+90%.*wk\s+n\/a/);
+  });
+
+  // Providers stopped reporting a 5h window (Calvin 2026-11-09): hide it, never "5h n/a".
+  it("hides the 5h part for every provider that reports no 5h window", async () => {
+    providerLimits.providers.claude.fiveHour = null as never;
+    providerLimits.providers.glm.fiveHour = null as never;
+    renderComposer();
+
+    const metrics = await screen.findByTestId("omni-metrics");
+    expect(metrics).not.toHaveTextContent(/5h/);
+    expect(within(metrics).getByTestId("provider-usage-claude")).toHaveTextContent(/wk\s+34%/);
+    expect(within(metrics).getByTestId("provider-usage-glm")).toHaveTextContent(/wk\s+23%/);
+  });
+});
+
+describe("rateLimitLeftDays", () => {
+  it("counts days at a day or more and switches to hours under a day", () => {
+    expect(rateLimitLeftDays(2 * 86400 + 5)).toBe("2d");
+    expect(rateLimitLeftDays(86400)).toBe("1d");
+    expect(rateLimitLeftDays(86399)).toBe("23h");
+    expect(rateLimitLeftDays(0)).toBe("now");
   });
 });
 

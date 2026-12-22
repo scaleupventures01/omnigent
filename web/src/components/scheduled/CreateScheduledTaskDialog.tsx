@@ -27,7 +27,8 @@ import { ModelEffortFields } from "@/components/scheduled/ModelEffortFields";
 import { WorkspacePicker } from "@/shell/WorkspacePicker";
 import { AgentHarnessPicker } from "@/shell/NewChatDialog";
 import { useAvailableAgents, type AvailableAgent } from "@/hooks/useAvailableAgents";
-import { useHosts } from "@/hooks/useHosts";
+import { useHostModelOptions, useHosts } from "@/hooks/useHosts";
+import { useModelCatalog } from "@/hooks/useModelCatalog";
 import { useCreateScheduledTask, useUpdateScheduledTask } from "@/hooks/useScheduledTasks";
 import { isNativeCodingAgent, nativeAgentHasCapability } from "@/lib/nativeCodingAgents";
 import { sortAgentsForDisplay } from "@/lib/agentGrouping";
@@ -44,6 +45,13 @@ import {
   type ScheduleModel,
 } from "@/lib/scheduleBuilder";
 import { ScheduledTaskApiError, type ScheduledTask } from "@/lib/scheduledTasksApi";
+import {
+  defaultModelLabel,
+  findPickerRow,
+  missingPickNotice,
+  pickerRows,
+  resolvePick,
+} from "@/lib/modelCatalog";
 import { localTimezone } from "@/lib/timezones";
 
 // Agents hidden from the scheduled-task picker (mirrors NewChatDialog's set):
@@ -86,8 +94,8 @@ export function CreateScheduledTaskDialog({
   // below), reusing lightweight scheduled-local pickers rather than the
   // interactive dialog's 26-prop HarnessConfigModal (bound to smart-routing /
   // cost-control / per-turn model loading — disproportionate for a saved task).
-  // "" = unselected → `model_override` / `reasoning_effort` are omitted so the
-  // fire path uses the agent's configured defaults. Permission/approval/cursor
+  // "" = unselected: a new task sends the catalog's recorded default model, and
+  // `reasoning_effort` is omitted so the fire path uses the agent's. Permission/approval/cursor
   // mode is intentionally NOT offered here.
   const [pickedAgentId, setPickedAgentId] = useState<string | null>(null);
   const [pickedModel, setPickedModel] = useState<string>("");
@@ -172,6 +180,28 @@ export function CreateScheduledTaskDialog({
   const [hostId, setHostId] = useState<string>("");
   const [workspace, setWorkspace] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+
+  // The served catalog's rows first. A pinned host adds its live rows that the
+  // catalog does not have. With no host pinned, the common case since scheduled
+  // tasks resolve a host at fire time, the catalog is the only source.
+  const { catalog } = useModelCatalog();
+  const { data: hostModelOptions } = useHostModelOptions(
+    hostId === "" ? null : hostId,
+    "claude-native",
+    open && hostId !== "",
+  );
+  const modelRows = pickerRows(catalog?.providers.claude, hostModelOptions);
+  // What a new task left on Default runs: the recorded default, or its
+  // replacement. An existing task is only given a model when the user picks one.
+  const defaultPick = isEdit
+    ? { model: null, missing: null }
+    : resolvePick({
+        saved: null,
+        defaultModel: catalog?.providers.claude?.default_model || null,
+        models: modelRows,
+      });
+  const defaultRow = findPickerRow(modelRows, defaultPick.model);
+  const newTaskModel = pickedModel || defaultPick.model;
   const [scheduleUnsupported, setScheduleUnsupported] = useState(false);
 
   // Seed Name/Prompt on the closed→open transition ONLY. Keying off the
@@ -290,10 +320,10 @@ export function CreateScheduledTaskDialog({
         await createMutation.mutateAsync({
           ...input,
           agentId: effectiveAgentId,
-          // Include an override only when the agent supports model/effort AND the
-          // user picked a non-default value; an unselected control is omitted so
-          // the create uses the agent's configured defaults.
-          ...(showModelEffort && pickedModel !== "" ? { modelOverride: pickedModel } : {}),
+          // Include an override only when the agent supports model/effort. An
+          // unselected model is the recorded default, omitted when no catalog
+          // names one; an unselected effort is omitted.
+          ...(showModelEffort && newTaskModel ? { modelOverride: newTaskModel } : {}),
           ...(showModelEffort && pickedEffort !== "" ? { reasoningEffort: pickedEffort } : {}),
         });
       }
@@ -435,13 +465,17 @@ export function CreateScheduledTaskDialog({
               <ModelEffortFields
                 model={pickedModel}
                 effort={pickedEffort}
-                hostId={hostId}
+                rows={modelRows}
+                defaultLabel={defaultModelLabel(defaultRow)}
+                notice={pickedModel === "" ? missingPickNotice(defaultPick, modelRows) : null}
                 onModelChange={setPickedModel}
                 onEffortChange={setPickedEffort}
                 onSelectOpenChange={handleSelectOpenChange}
               />
               <p className="mt-1.5 text-sm text-muted-foreground">
-                Leave on Default to use the agent&apos;s configured model and effort.
+                {defaultRow
+                  ? "Leave on Default to use the model it names and the agent's configured effort."
+                  : "Leave on Default to use the agent's configured model and effort."}
               </p>
             </div>
           )}
