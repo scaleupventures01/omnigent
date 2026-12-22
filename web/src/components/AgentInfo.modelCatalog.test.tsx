@@ -83,7 +83,11 @@ vi.mock("@/hooks/RunnerHealthProvider", () => ({
 }));
 
 import { AgentInfoContent } from "./AgentInfo";
-import { cloneCatalog, MODEL_CATALOG, type ModelCatalogFixture } from "@/lib/__fixtures__/modelCatalog";
+import {
+  cloneCatalog,
+  MODEL_CATALOG,
+  type ModelCatalogFixture,
+} from "@/lib/__fixtures__/modelCatalog";
 
 const catalogEnv = vi.hoisted(() => ({ catalog: null as ModelCatalogFixture | null }));
 vi.mock("@/hooks/useModelCatalog", () => ({
@@ -176,5 +180,56 @@ describe("AgentInfo model ids (catalog contract)", () => {
     // The retired static ids are not offered unless the catalog lists them.
     expect(offered).not.toContain("sonnet_5");
     expect(offered).not.toContain("fable");
+  });
+});
+
+// The server's rule (omnigent/policies/builtins/cost.py,
+// _model_blocked_over_budget): a model is blocked when any lower-cased token of
+// `expensive_models` is a SUBSTRING of the lower-cased model id the session
+// reports. That id is the plain one (`claude-fable-5-2`): it carries no `[1m]`
+// suffix and is not the picker's alias. So every value offered here must occur
+// in a plain model id, and every offered model needs a value that occurs in its
+// own id. A value that does not is a budget that silently never blocks.
+describe("AgentInfo values match the server's substring rule (amendment 3)", () => {
+  const extra = (id: string, model: string) => ({
+    id,
+    model,
+    name: null,
+    status: "ok" as const,
+    reason: null,
+    tested_at: null,
+    first_seen: null,
+  });
+
+  it("A3-6. catalog and session rows with [1m] or an alias are offered as values that block them", () => {
+    registryData.current = [BUDGET_GUARD];
+    const catalog = cloneCatalog(MODEL_CATALOG);
+    catalog.providers.claude.models.push(extra("sonnet_5", "claude-sonnet-5-7"));
+    catalogEnv.catalog = catalog;
+    // A row only the session's own list has.
+    const sessionRow = { id: "claude-opus-6-1[1m]", model: "claude-opus-6-1", displayName: "Opus" };
+    useChatStore.setState({ codexModelOptions: [sessionRow] });
+    const plain = [...catalog.providers.claude.models, sessionRow].map((m) =>
+      m.model.toLowerCase(),
+    );
+    renderContent();
+    fireEvent.click(screen.getByTitle("Add policy"));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByText("Budget Guard"));
+    const input = within(dialog).getByPlaceholderText("Select or type a value…");
+    fireEvent.focus(input);
+    const offered = within(input.parentElement!)
+      .getAllByRole("button")
+      .map((button) => button.textContent ?? "");
+
+    const lower = offered.map((value) => value.toLowerCase());
+    expect(
+      lower.filter((value) => !plain.some((model) => model.includes(value))),
+      "offered values that match no plain model id",
+    ).toEqual([]);
+    expect(
+      plain.filter((model) => !lower.some((value) => model.includes(value))),
+      "models no offered value would block",
+    ).toEqual([]);
   });
 });

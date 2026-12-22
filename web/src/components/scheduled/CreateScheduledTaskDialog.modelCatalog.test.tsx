@@ -5,7 +5,7 @@
 
 import type * as NativeCodingAgentsModule from "@/lib/nativeCodingAgents";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateScheduledTaskDialog } from "./CreateScheduledTaskDialog";
 import * as agentsHook from "@/hooks/useAvailableAgents";
@@ -137,7 +137,11 @@ const AGENTS: AvailableAgent[] = [
   },
 ];
 
-import { cloneCatalog, MODEL_CATALOG, type ModelCatalogFixture } from "@/lib/__fixtures__/modelCatalog";
+import {
+  cloneCatalog,
+  MODEL_CATALOG,
+  type ModelCatalogFixture,
+} from "@/lib/__fixtures__/modelCatalog";
 
 const catalogEnv = vi.hoisted(() => ({ catalog: null as ModelCatalogFixture | null }));
 vi.mock("@/hooks/useModelCatalog", () => ({
@@ -189,7 +193,9 @@ describe("scheduled task model picker (catalog contract)", () => {
     // The host list hook answers nothing (no host pinned), so only the
     // catalog can supply these rows.
     const names = modelOptionNames();
-    expect(names).toEqual(expect.arrayContaining(["Opus 5.6", "Sonnet 5.6", "Fable 5.2", "Haiku 5.5"]));
+    expect(names).toEqual(
+      expect.arrayContaining(["Opus 5.6", "Sonnet 5.6", "Fable 5.2", "Haiku 5.5"]),
+    );
     expect(names).not.toContain("Sonnet 4.6");
     expect(names).not.toContain("Sonnet 5");
     expect(names).not.toContain("Opus");
@@ -209,8 +215,24 @@ describe("scheduled task model picker (catalog contract)", () => {
   it("7. a failed model is not offered and a not tested one says so", () => {
     const catalog = cloneCatalog(MODEL_CATALOG);
     const claude = catalog.providers.claude;
-    claude.models.push({ id: "claude-99-fake", model: "claude-99-fake", name: null, status: "failed", reason: "Unknown Model", tested_at: null, first_seen: null });
-    claude.models.push({ id: "haiku-9", model: "claude-haiku-9", name: null, status: "not_tested", reason: "usage limit", tested_at: null, first_seen: null });
+    claude.models.push({
+      id: "claude-99-fake",
+      model: "claude-99-fake",
+      name: null,
+      status: "failed",
+      reason: "Unknown Model",
+      tested_at: null,
+      first_seen: null,
+    });
+    claude.models.push({
+      id: "haiku-9",
+      model: "claude-haiku-9",
+      name: null,
+      status: "not_tested",
+      reason: "usage limit",
+      tested_at: null,
+      first_seen: null,
+    });
     catalogEnv.catalog = catalog;
     renderDialog();
     const names = modelOptionNames();
@@ -218,5 +240,64 @@ describe("scheduled task model picker (catalog contract)", () => {
     const notTested = names.find((name) => name.includes("Haiku 9"));
     expect(notTested, "the not_tested model claude-haiku-9 is offered").toBeDefined();
     expect(notTested).toContain("not tested yet");
+  });
+});
+
+/** Submit a new Claude Code task with the model left on Default. */
+async function createOnDefault(): Promise<Record<string, unknown>> {
+  renderDialog();
+  fireEvent.click(screen.getByTestId("pick-harness-claude"));
+  fireEvent.change(screen.getByTestId("task-name-input"), { target: { value: "N" } });
+  fireEvent.change(screen.getByTestId("task-prompt-input"), { target: { value: "P" } });
+  fireEvent.click(screen.getByTestId("create-scheduled-task-submit"));
+  await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+  return mutateAsync.mock.calls[0][0] as Record<string, unknown>;
+}
+
+describe("scheduled task left on Default (contract amendment 3)", () => {
+  it("A3-4. a new task sends the recorded default", async () => {
+    expect((await createOnDefault()).modelOverride).toBe("claude-sonnet-5-6");
+  });
+
+  it("A3-4. the value follows the catalog, not one typed in the page", async () => {
+    catalogEnv.catalog!.providers.claude.default_model = "claude-opus-5-6";
+    expect((await createOnDefault()).modelOverride).toBe("claude-opus-5-6");
+  });
+
+  it("A3-4 control: with no catalog no model is sent", async () => {
+    catalogEnv.catalog = null;
+    expect(await createOnDefault()).not.toHaveProperty("modelOverride");
+  });
+
+  it("A3-4 control: saving an existing task that has no model does not add one", async () => {
+    render(
+      <CreateScheduledTaskDialog
+        open
+        onOpenChange={vi.fn()}
+        editingTask={{
+          id: "st_1",
+          name: "Morning brief",
+          prompt: "Summarize",
+          rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=30",
+          ownerUserId: null,
+          agentId: "ag_claude_native",
+          timezone: "UTC",
+          createdAt: 1,
+          updatedAt: 2,
+          modelOverride: null,
+          reasoningEffort: null,
+          workspace: null,
+          hostId: null,
+          state: "active",
+          lastRunAt: null,
+          lastRunStatus: null,
+          lastRunConversationId: null,
+          nextRunAt: null,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("create-scheduled-task-submit"));
+    await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1));
+    expect(updateMutateAsync.mock.calls[0][0].input.modelOverride ?? null).toBeNull();
   });
 });

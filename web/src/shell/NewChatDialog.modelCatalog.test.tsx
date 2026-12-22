@@ -36,6 +36,7 @@ import {
   cloneCatalog,
   LIVE_CLAUDE_HOST_LIST,
   LIVE_CODEX_HOST_LIST,
+  LIVE_GLM_HOST_LIST,
   MODEL_CATALOG,
   type ModelCatalogFixture,
 } from "@/lib/__fixtures__/modelCatalog";
@@ -234,7 +235,9 @@ function renderLanding() {
     dictation_available: false,
   };
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <CapabilitiesProvider info={info}>
         <TooltipProvider>
           <MemoryRouter initialEntries={["/"]}>
@@ -298,9 +301,7 @@ async function submitAndReadBody(prompt = "ship it"): Promise<Record<string, unk
   fireEvent.change(screen.getByTestId("new-chat-landing-input"), { target: { value: prompt } });
   fireEvent.click(screen.getByTestId("new-chat-landing-submit"));
   await waitFor(() =>
-    expect(
-      authenticatedFetchMock.mock.calls.some(([url]) => url === "/v1/sessions"),
-    ).toBe(true),
+    expect(authenticatedFetchMock.mock.calls.some(([url]) => url === "/v1/sessions")).toBe(true),
   );
   const call = authenticatedFetchMock.mock.calls.find(([url]) => url === "/v1/sessions")!;
   return JSON.parse((call[1] as RequestInit).body as string) as Record<string, unknown>;
@@ -370,7 +371,9 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
     renderLanding();
     openAgentConfig("a2");
     openTrigger(screen.getByTestId("new-chat-landing-config-model"));
-    const row = screen.getAllByRole("option").find((option) => option.textContent?.includes("gpt-6.3-astra"));
+    const row = screen
+      .getAllByRole("option")
+      .find((option) => option.textContent?.includes("gpt-6.3-astra"));
     expect(row, "the not_tested Codex model gpt-6.3-astra is offered").toBeDefined();
     expect(row?.textContent).toContain("not tested yet");
     closeMenu();
@@ -434,7 +437,9 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
     // A pick remembered from before: no list offers it any more.
     localStorage.setItem(
       HARNESS_OPTIONS_KEY,
-      JSON.stringify({ "claude-native": { mode: "default", model: "claude-opus-4-8", effort: "" } }),
+      JSON.stringify({
+        "claude-native": { mode: "default", model: "claude-opus-4-8", effort: "" },
+      }),
     );
     renderLanding();
     openAgentConfig("a1");
@@ -476,5 +481,185 @@ describe("NewChatLandingScreen model picker (catalog contract)", () => {
     const body = await submitAndReadBody();
     expect(body.agent_id).toBe("a3");
     expect(body.model_override).toBe("glm-5.3");
+  });
+});
+
+/** Open the config dialog of the GLM agent (the screen must have opened on it). */
+function openGlmConfig(): void {
+  fireEvent.click(screen.getByTestId("new-chat-landing-config-gear"));
+}
+
+function catalogRow(provider: string, id: string) {
+  return catalogEnv.catalog!.providers[provider].models.find((m) => m.id === id)!;
+}
+
+describe("GLM default no longer offered (contract amendment 3)", () => {
+  const cases = [
+    { how: "failed", change: () => void (catalogRow("glm", "glm-5.3").status = "failed") },
+    {
+      how: "gone",
+      change: () => {
+        const glm = catalogEnv.catalog!.providers.glm;
+        glm.models = glm.models.filter((m) => m.id !== "glm-5.3");
+      },
+    },
+  ];
+  for (const { how, change } of cases) {
+    it(`A3-2. ${how}: the field shows the replacement, the message names both, the request sends it`, async () => {
+      change();
+      openOnGlm();
+      renderLanding();
+      openGlmConfig();
+      expect(screen.getByTestId("new-chat-landing-config-model")).toHaveTextContent("GLM 5.4");
+      expect(document.body.textContent).toMatch(
+        /glm-5\.3 is no longer offered\. This session will use (GLM 5\.4|glm-5\.4)\./,
+      );
+      saveConfig();
+      expect((await submitAndReadBody()).model_override).toBe("glm-5.4");
+    });
+  }
+
+  it("A3-2 control: a usable GLM default shows no message", () => {
+    openOnGlm();
+    renderLanding();
+    openGlmConfig();
+    expect(screen.getByTestId("new-chat-landing-config-model")).toHaveTextContent("GLM 5.3");
+    expect(document.body.textContent).not.toContain("no longer offered");
+  });
+});
+
+describe("ChatGPT default failed (contract amendment 3)", () => {
+  /** Read the button and the message of the Codex config, then the request. */
+  async function readCodex(): Promise<{ button: string; page: string; sent: string }> {
+    renderLanding();
+    openAgentConfig("a2");
+    const button = screen.getByTestId("new-chat-landing-config-model").textContent ?? "";
+    const page = document.body.textContent ?? "";
+    saveConfig();
+    const sent = (await submitAndReadBody()).model_override as string;
+    return { button, page, sent };
+  }
+
+  it("A3-3. the button, the message and the request name the same ok model", async () => {
+    setupMocks({ codex: withDefault(LIVE_CODEX_HOST_LIST, "gpt-6-sol") });
+    catalogRow("codex", "gpt-6-astra").status = "failed";
+    const { button, page, sent } = await readCodex();
+    // gpt-6.3-astra is first in the list but only not_tested.
+    expect(catalogRow("codex", sent).status).toBe("ok");
+    expect(page).toContain(`gpt-6-astra is no longer offered. This session will use ${sent}.`);
+    expect(button).toContain(sent);
+  });
+
+  it("A3-3. with no ok row a not_tested one is named in all three places, never a failed one", async () => {
+    setupMocks({ codex: withDefault(LIVE_CODEX_HOST_LIST, "gpt-6-sol") });
+    for (const row of catalogEnv.catalog!.providers.codex.models) row.status = "not_tested";
+    catalogRow("codex", "gpt-6-astra").status = "failed";
+    catalogRow("codex", "gpt-6-sol").status = "failed";
+    const { button, page, sent } = await readCodex();
+    expect(catalogRow("codex", sent).status).toBe("not_tested");
+    expect(page).toContain(`gpt-6-astra is no longer offered. This session will use ${sent}.`);
+    expect(button).toContain(sent);
+  });
+});
+
+/** The option texts of the open dialog's Model select; [] for an empty box. */
+function glmOptionNames(): string[] {
+  openTrigger(screen.getByTestId("new-chat-landing-config-model"));
+  const names = screen.queryAllByRole("option").map((option) => option.textContent ?? "");
+  closeMenu();
+  return names;
+}
+
+describe("GLM with no catalog and nothing stored (contract amendment 3)", () => {
+  it("A3-5. the models of a live list that has GLM rows are offered", () => {
+    setupMocks({ codex: LIVE_GLM_HOST_LIST });
+    catalogEnv.catalog = null;
+    openOnGlm();
+    renderLanding();
+    openGlmConfig();
+    const ids = glmOptionNames().map((name) => name.toLowerCase().replaceAll(" ", "-"));
+    for (const model of LIVE_GLM_HOST_LIST) {
+      expect(
+        ids.some((id) => id.startsWith(model.id)),
+        `${model.id} is offered`,
+      ).toBe(true);
+    }
+  });
+
+  it("A3-5. with no GLM live list the box offers the default, with no version and no pinned model", async () => {
+    // The host's codex list holds only ChatGPT models.
+    catalogEnv.catalog = null;
+    openOnGlm();
+    renderLanding();
+    openGlmConfig();
+    const names = glmOptionNames();
+    expect(names.length, "the GLM model box is not empty").toBeGreaterThan(0);
+    expect(names.join(" | ")).toMatch(/default/i);
+    expect(names.join(" | ")).not.toMatch(/\d|gpt/i);
+    saveConfig();
+    const body = await submitAndReadBody();
+    expect(body.agent_id).toBe("a3");
+    expect(body.model_override).toBeUndefined();
+  });
+});
+
+describe("a saved bare alias `opus` (contract amendment 3)", () => {
+  /** A catalog whose Opus row is keyed by the full id, not the alias. */
+  function fullIdCatalog(): void {
+    catalogRow("claude", "opus").id = "claude-opus-5-6";
+  }
+
+  function saveOpus(): void {
+    localStorage.setItem(
+      HARNESS_OPTIONS_KEY,
+      JSON.stringify({ "claude-native": { mode: "default", model: "opus", effort: "" } }),
+    );
+  }
+
+  function expectKept(): void {
+    openAgentConfig("a1");
+    expect(document.body.textContent).not.toContain("no longer offered");
+    expect(screen.getByTestId("new-chat-landing-config-model")).toHaveTextContent("Opus 5.6");
+  }
+
+  async function expectOpusSent(): Promise<void> {
+    saveConfig();
+    expect(["opus", "claude-opus-5-6"]).toContain((await submitAndReadBody()).model_override);
+  }
+
+  it("A3-7. live list loaded: kept, no message, the request selects Opus", async () => {
+    fullIdCatalog();
+    saveOpus();
+    renderLanding();
+    expectKept();
+    await expectOpusSent();
+  });
+
+  it("A3-7. live list not loaded yet: kept, no message, the request selects Opus", async () => {
+    fullIdCatalog();
+    saveOpus();
+    useHostModelOptionsMock.mockImplementation(
+      () =>
+        ({ data: undefined, isLoading: true, isError: false }) as unknown as ReturnType<
+          typeof useHostModelOptions
+        >,
+    );
+    renderLanding();
+    expectKept();
+    await expectOpusSent();
+  });
+
+  it("A3-7. no machine chosen: kept, no message, the field reads Opus", () => {
+    fullIdCatalog();
+    saveOpus();
+    useHostsMock.mockReturnValue({ data: [] } as unknown as ReturnType<typeof useHosts>);
+    useHostModelOptionsMock.mockImplementation(
+      () =>
+        ({ data: undefined, isLoading: false, isError: false }) as unknown as ReturnType<
+          typeof useHostModelOptions
+        >,
+    );
+    renderLanding();
+    expectKept();
   });
 });
