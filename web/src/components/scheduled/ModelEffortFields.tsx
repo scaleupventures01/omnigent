@@ -28,14 +28,14 @@ import {
   EFFORT_SELECT_NONE,
   MODEL_SELECT_DEFAULT,
 } from "@/components/HarnessConfigControls";
-import { pickerRowText, pickerRows } from "@/lib/modelCatalog";
-import { useHostModelOptions } from "@/hooks/useHosts";
-import { useModelCatalog } from "@/hooks/useModelCatalog";
+import { findPickerRow, pickerOptions, type PickerRow } from "@/lib/modelCatalog";
 
 export function ModelEffortFields({
   model,
   effort,
-  hostId,
+  rows,
+  defaultLabel,
+  notice,
   onModelChange,
   onEffortChange,
   onSelectOpenChange,
@@ -44,35 +44,28 @@ export function ModelEffortFields({
   model: string;
   /** Selected reasoning effort, or "" = agent default. */
   effort: string;
-  /** Pinned host id, or "" when unset (task resolves a host at fire time). */
-  hostId: string;
+  /** The model rows: the served catalog's, then a pinned host's own. */
+  rows: readonly PickerRow[];
+  /** What the unselected row reads. */
+  defaultLabel: string;
+  /** Said when the recorded default is no longer offered; null otherwise. */
+  notice: string | null;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: string) => void;
   /** Forwarded to each Select's onOpenChange so the parent Dialog can keep an
    * open dropdown from dismissing the whole modal. */
   onSelectOpenChange?: (open: boolean) => void;
 }) {
-  // The served catalog's rows first. A pinned host adds its live rows that the
-  // catalog does not have, as not tested yet. With no host pinned, the common
-  // case since scheduled tasks resolve a host at fire time, the catalog is the
-  // only source.
-  const { catalog } = useModelCatalog();
-  const { data: hostModelOptions } = useHostModelOptions(
-    hostId === "" ? null : hostId,
-    "claude-native",
-    hostId !== "",
-  );
-  const modelOptions = pickerRows(catalog?.providers.claude, hostModelOptions).map((row) => ({
-    id: row.id,
-    label: pickerRowText(row),
-  }));
+  // A saved task keeps the model it was saved with, listed or not.
+  const modelOptions = pickerOptions(rows, model);
+  const modelValue = findPickerRow(rows, model)?.id ?? model;
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 sm:gap-6" data-testid="task-model-effort-row">
       <div className="flex w-full min-w-0 flex-col gap-1.5" data-testid="task-model-control">
         <Label htmlFor="task-model">Model</Label>
         <Select
-          value={model === "" ? MODEL_SELECT_DEFAULT : model}
+          value={modelValue === "" ? MODEL_SELECT_DEFAULT : modelValue}
           onValueChange={(v) => onModelChange(v === MODEL_SELECT_DEFAULT ? "" : v)}
           onOpenChange={onSelectOpenChange}
         >
@@ -84,7 +77,7 @@ export function ModelEffortFields({
             align="start"
             className="w-(--radix-select-trigger-width)"
           >
-            <SelectItem value={MODEL_SELECT_DEFAULT}>Default</SelectItem>
+            <SelectItem value={MODEL_SELECT_DEFAULT}>{defaultLabel}</SelectItem>
             {modelOptions.map((m) => (
               <SelectItem key={m.id} value={m.id}>
                 {m.label}
@@ -92,6 +85,15 @@ export function ModelEffortFields({
             ))}
           </SelectContent>
         </Select>
+        {notice && (
+          <p
+            role="status"
+            data-testid="task-model-notice"
+            className="text-sm text-muted-foreground"
+          >
+            {notice}
+          </p>
+        )}
       </div>
 
       <div className="flex w-full min-w-0 flex-col gap-1.5" data-testid="task-effort-control">
