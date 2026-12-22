@@ -50,7 +50,7 @@ import { ModelValueCombobox } from "@/components/ModelValueCombobox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { capitalizeAgentName } from "@/lib/agentLabels";
 import { coercePolicyParams } from "@/lib/policyParams";
-import { visibleModels } from "@/lib/modelCatalog";
+import { policyModelValues } from "@/lib/modelCatalog";
 import { agentRootName } from "@/lib/forkHarness";
 import { nativeCodingAgentForAgentName } from "@/lib/nativeCodingAgents";
 import { copyText } from "@/lib/clipboard";
@@ -302,14 +302,12 @@ function AddPolicyDialog({
       }
     | null
     | undefined;
-  const modelIds = useMemo(() => {
-    // The served catalog's Claude rows, then whatever the session's own list adds.
-    const ids: string[] = visibleModels(catalog?.providers.claude).map((model) => model.id);
-    for (const opt of codexModelOptions) {
-      if (opt.id && !ids.includes(opt.id)) ids.push(opt.id);
-    }
-    return ids;
-  }, [catalog, codexModelOptions]);
+  // The served catalog's Claude rows, then whatever the session's own list adds,
+  // each as a value the server's substring rule can match.
+  const modelIds = useMemo(
+    () => policyModelValues(catalog?.providers.claude, codexModelOptions),
+    [catalog, codexModelOptions],
+  );
   const properties = useMemo(() => {
     const props = rawSchema?.properties ?? {};
     if (!modelIds.length) return props;

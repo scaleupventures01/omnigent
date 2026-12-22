@@ -33,7 +33,7 @@ import {
   type DefaultPolicy,
 } from "@/hooks/useDefaultPolicies";
 import { usePolicyRegistry, type PolicyRegistryEntry } from "@/hooks/usePolicies";
-import { visibleModels } from "@/lib/modelCatalog";
+import { policyModelValues } from "@/lib/modelCatalog";
 import { getCurrentIsAdmin, resolveIdentity } from "@/lib/identity";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isSingleUserMode } from "@/lib/capabilities";
@@ -79,11 +79,9 @@ function AddDefaultPolicyDialog({
       }
     | null
     | undefined;
-  // The served catalog's Claude rows. A failed model is not offered.
-  const modelIds = useMemo(
-    () => visibleModels(catalog?.providers.claude).map((model) => model.id),
-    [catalog],
-  );
+  // The served catalog's Claude rows, each as a value the server's substring
+  // rule can match. A failed model is not offered.
+  const modelIds = useMemo(() => policyModelValues(catalog?.providers.claude), [catalog]);
   const properties = useMemo(() => {
     const props = rawSchema?.properties ?? {};
     if (!modelIds.length) return props;
