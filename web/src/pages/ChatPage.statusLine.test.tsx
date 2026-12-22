@@ -459,6 +459,27 @@ describe("Composer provider usage status", () => {
     expect(metrics).not.toHaveTextContent(/Pipeline/);
   });
 
+  it("November behaviour stays: Cash and provider usage, no Goal, NT or Pipeline", async () => {
+    // The business feed still carries goal, net and pipeline (see
+    // businessMetrics above). The bar shows Cash beside the provider usage and
+    // none of the three removed tiles, not even their own numbers.
+    renderComposer();
+
+    const metrics = await screen.findByTestId("omni-metrics");
+    expect(metrics).toHaveTextContent(/Cash\s+\$8K/);
+    for (const id of ["provider-usage-claude", "provider-usage-chatgpt", "provider-usage-glm"]) {
+      expect(within(metrics).getByTestId(id)).toBeVisible();
+    }
+    expect(metrics).not.toHaveTextContent(/Goal/);
+    expect(metrics).not.toHaveTextContent(/\bNT\b/);
+    expect(metrics).not.toHaveTextContent(/Pipeline/);
+    expect(metrics).not.toHaveTextContent(/75%/);
+    expect(metrics).not.toHaveTextContent(/7,?500/);
+    expect(metrics).not.toHaveTextContent(/10,?000/);
+    expect(metrics).not.toHaveTextContent(/11%/);
+    expect(metrics).not.toHaveTextContent(/flat/i);
+  });
+
   it("shows n/a for a missing GLM weekly window without hiding Claude or ChatGPT", async () => {
     providerLimits.providers.glm.weekly = null as never;
     renderComposer();

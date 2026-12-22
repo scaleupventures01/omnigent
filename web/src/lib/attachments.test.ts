@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ATTACHMENT_ACCEPT,
   attachmentKey,
   classifyAttachment,
   validateAttachments,
@@ -86,5 +87,27 @@ describe("validateAttachments", () => {
     const { accepted, errors } = validateAttachments([ok, clip, bigPdf]);
     expect(accepted).toEqual([ok, clip, bigPdf]);
     expect(errors).toHaveLength(0);
+  });
+
+  it("any file type attaches: the pickers offer every file and reject none", () => {
+    // November behaviour stays (infra#806): no type limits. An empty `accept`
+    // is what makes the OS chooser list every file; validation then lets each
+    // one through, whatever its MIME type or extension.
+    expect(ATTACHMENT_ACCEPT).toBe("");
+    const odd = [
+      makeFile("plan.dwg", "application/acad"),
+      makeFile("disk.iso", "application/x-iso9660-image"),
+      makeFile("notes", ""),
+      makeFile("dump.sql", ""),
+      makeFile("ring.wav", "audio/wav"),
+      makeFile("clip.webm", "video/webm"),
+      makeFile("font.woff2", "font/woff2"),
+      makeFile("app.apk", "application/vnd.android.package-archive"),
+      makeFile("db.sqlite", "application/vnd.sqlite3"),
+      makeFile("model.bin", "application/octet-stream"),
+    ];
+    const { accepted, errors } = validateAttachments(odd);
+    expect(accepted).toEqual(odd);
+    expect(errors).toEqual([]);
   });
 });

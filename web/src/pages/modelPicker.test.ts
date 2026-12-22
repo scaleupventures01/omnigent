@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { cloneCatalog, MODEL_CATALOG } from "@/lib/__fixtures__/modelCatalog";
 import {
   codexEffortLevelsForModel,
   findNativeModelOption,
   isCodexNativeModel,
 } from "@/lib/codexNativeModels";
+import { modelLabel, parseModelCatalog, visibleModels } from "@/lib/modelCatalog";
 import type { NativeModelOption } from "@/lib/types";
 import { isModelImplicitlySelected } from "./ChatPage";
 
@@ -37,33 +38,25 @@ const CODEX_MODEL_OPTIONS: NativeModelOption[] = [
   },
 ];
 
-describe("CLAUDE_NATIVE_MODELS", () => {
-  it("offers Claude Code tier aliases, not pinned version IDs", () => {
-    // Pinned IDs ("claude-opus-4-7") break the moment a user's Claude
-    // Code drops that version — the runner injects `/model <id>` and
-    // Claude Code rejects the unknown model. Aliases resolve to whatever
-    // the installed version supports, so the list never drifts. Guard
-    // against a regression back to version-numbered IDs.
-    const ids = CLAUDE_NATIVE_MODELS.map((m) => m.id);
-    // Capability order, most powerful first. "sonnet_5" is the one
-    // exception: Claude Code's single custom /model slot, an opt-in for the
-    // newer Sonnet offered alongside the default "sonnet" alias (which stays
-    // bound to 4.6). The default alias is unchanged.
-    expect(ids).toEqual(["fable", "opus", "sonnet", "sonnet_5", "haiku"]);
-    for (const id of ids) {
-      if (id === "sonnet_5") continue;
-      expect(id).not.toMatch(/\d/); // an alias carries no version digits
-    }
+describe("Claude model rows (catalog contract)", () => {
+  it("are the catalog's rows, each labelled with the version of its live model", () => {
+    // The static alias list with typed labels is gone. A row is whatever the
+    // served catalog lists, and its label is read from the live `model` field.
+    const catalog = parseModelCatalog(cloneCatalog(MODEL_CATALOG));
+    expect(catalog).not.toBeNull();
+    expect(visibleModels(catalog?.providers.claude).map((row) => modelLabel(row))).toEqual([
+      "Sonnet 5.6",
+      "Fable 5.2",
+      "Opus 5.6",
+      "Haiku 5.5",
+    ]);
   });
 
-  it("labels each alias by tier", () => {
-    expect(CLAUDE_NATIVE_MODELS.map((m) => m.label)).toEqual([
-      "Fable",
-      "Opus",
-      "Sonnet 4.6",
-      "Sonnet 5",
-      "Haiku",
-    ]);
+  it("carry no version typed in the page: the next Opus reads from its id", () => {
+    const catalog = cloneCatalog(MODEL_CATALOG);
+    catalog.providers.claude.models.find((m) => m.id === "opus")!.model = "claude-opus-6-1";
+    const rows = visibleModels(parseModelCatalog(catalog)?.providers.claude);
+    expect(modelLabel(rows.find((row) => row.id === "opus")!)).toBe("Opus 6.1");
   });
 });
 
@@ -111,15 +104,14 @@ describe("isModelImplicitlySelected", () => {
     expect(isModelImplicitlySelected("opus", "opus")).toBe(true);
   });
 
-  it("routes Sonnet 5 to its own opt-in row instead of the default Sonnet row", () => {
-    // Both ids happen to contain the substring "sonnet", so the default
-    // "sonnet" row (4.6) must not also light up for a Sonnet 5 pin.
-    expect(isModelImplicitlySelected("sonnet_5", "anthropic/claude-sonnet-5")).toBe(true);
-    expect(isModelImplicitlySelected("sonnet", "anthropic/claude-sonnet-5")).toBe(false);
-    expect(isModelImplicitlySelected("sonnet_5", "databricks-claude-sonnet-5")).toBe(true);
-    // The default 4.6 lights the generic "sonnet" row, never the opt-in row.
-    expect(isModelImplicitlySelected("sonnet", "anthropic/claude-sonnet-4-6")).toBe(true);
-    expect(isModelImplicitlySelected("sonnet_5", "anthropic/claude-sonnet-4-6")).toBe(false);
+  it("lights the default Sonnet row for the live Sonnet 5.6 model", () => {
+    // The catalog binds the "sonnet" row to claude-sonnet-5-6, so a session on
+    // that model must light this row. The "sonnet_5" opt-in row is gone with
+    // the static list: there is one Sonnet row and the catalog says which.
+    expect(isModelImplicitlySelected("sonnet", "claude-sonnet-5-6")).toBe(true);
+    expect(isModelImplicitlySelected("sonnet", "anthropic/claude-sonnet-5-6")).toBe(true);
+    expect(isModelImplicitlySelected("sonnet", "claude-opus-5-6")).toBe(false);
+    expect(isModelImplicitlySelected("opus", "claude-opus-5-6")).toBe(true);
   });
 
   it("does not cross-match a different tier", () => {

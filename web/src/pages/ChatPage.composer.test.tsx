@@ -1530,6 +1530,18 @@ describe("Composer file-attachment focus", () => {
 
     expect(document.activeElement).toBe(ta);
   });
+
+  it("offers every file type in the OS chooser: the attach input has no accept list", () => {
+    // November behaviour stays (infra#806): any file type attaches, so the
+    // hidden input carries an empty `accept`. A list here would grey out
+    // every type it does not name.
+    render(<Composer {...composerProps()} />);
+    expect(fileInput().accept).toBe("");
+
+    const cad = new File([new Uint8Array(10)], "plan.dwg", { type: "application/acad" });
+    fireEvent.change(fileInput(), { target: { files: [cad] } });
+    expect(screen.getByText("plan.dwg")).toBeInTheDocument();
+  });
 });
 
 // The "Chatting with sub-agent …" tray peeks above the composer only when a
