@@ -100,8 +100,9 @@ import {
   liveCandidateAssistantIndex,
 } from "@/lib/renderItems";
 import { getCurrentAuthorId } from "@/lib/identity";
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { isClaudeNativeAlias } from "@/lib/claudeNativeModels";
 import { codexEffortLevelsForModel, findNativeModelOption } from "@/lib/codexNativeModels";
+import { claudeModelLabel, pickerRowText, pickerRows } from "@/lib/modelCatalog";
 import {
   composerAttachmentKey,
   consumePendingInitialPrompt,
@@ -132,6 +133,7 @@ import { useMentionBrowser } from "@/hooks/useMentionBrowser";
 export { detectMentionAt, mentionMarkerFor };
 export type { MentionItem, MentionState };
 import { useSession } from "@/hooks/useSession";
+import { useModelCatalog } from "@/hooks/useModelCatalog";
 import { useSessionRunnerOnline } from "@/hooks/RunnerHealthProvider";
 import { useRefreshSessionStateOnRunnerOnline } from "@/hooks/useSessionOnlineRefresh";
 import {
@@ -3960,9 +3962,9 @@ function ContextRing({ contextWindow, tokensUsed }: { contextWindow: number; tok
  *
  * @param model - Model override or bound agent model id.
  * @param codexModelOptions - Native model metadata, when available.
- * @returns The advertised display label for known native models, a local Claude alias
- *   label for Claude native tiers, the raw model id otherwise, or ``null``
- *   when no model is known.
+ * @returns The label read from a Claude row's live model id, the advertised
+ *   display label for other known native models, the raw model id otherwise,
+ *   or ``null`` when no model is known.
  */
 export function formatStatusModelLabel(
   model: string | null,
@@ -3970,11 +3972,13 @@ export function formatStatusModelLabel(
 ): string | null {
   const raw = model?.trim();
   if (!raw) return null;
-  const lower = raw.toLowerCase();
-  const codexOption = findNativeModelOption(codexModelOptions, raw);
-  if (codexOption) return codexOption.displayName ?? codexOption.id;
-  const known = CLAUDE_NATIVE_MODELS.find((m) => m.id === lower);
-  if (known) return known.label;
+  const option = findNativeModelOption(codexModelOptions, raw);
+  if (option) return claudeModelLabel(option.model) ?? option.displayName ?? option.id;
+  // A bare alias with no row to read a version from still reads as a name.
+  if (isClaudeNativeAlias(raw.toLowerCase())) {
+    const name = raw.replaceAll("_", " ");
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
   return raw;
 }
 
@@ -5945,20 +5949,14 @@ export function shouldShowPollyCodexGoalControl(
 
 /**
  * Highlight a model row when ``selectedModel`` is null by matching the
- * bound spec ``llmModel`` to its tier alias (e.g.
+ * bound spec ``llmModel`` to its row id (e.g.
  * ``"anthropic/claude-opus-4-8"`` matches ``"opus"``).
  *
- * Sonnet 5 is special-cased both ways: its concrete id ("...-sonnet-5")
- * would otherwise substring-match the generic "sonnet" row (since "sonnet"
- * is itself a substring), and its own opt-in row id ("sonnet_5") never
- * literally appears in a hyphenated concrete id. The default "sonnet" row
- * stays bound to the older Sonnet (4.6), which collapses to it normally.
+ * There is one row per tier: the served catalog says which model a tier's
+ * row runs, so a session on any Sonnet lights the Sonnet row.
  */
 export function isModelImplicitlySelected(modelId: string, llmModel: string | null): boolean {
   if (!llmModel) return false;
-  const isSonnet5 = llmModel.includes("sonnet-5") || llmModel.includes("sonnet_5");
-  if (modelId === "sonnet_5") return isSonnet5;
-  if (modelId === "sonnet" && isSonnet5) return false;
   return llmModel === modelId || llmModel.endsWith(`/${modelId}`) || llmModel.includes(modelId);
 }
 
@@ -6146,7 +6144,7 @@ function SessionConfigModal({
 
   const modelSelectOptions = useMemo(() => {
     const catalog = usesServerModelOptions
-      ? modelOptions.map((m) => ({ id: m.id, label: m.displayName ?? m.id }))
+      ? modelOptions.map((m) => ({ id: m.id, label: m.label ?? m.displayName ?? m.id }))
       : modelOptions.map((m) => ({ id: m.id, label: m.label ?? m.id }));
     // Smart Routing pins the router's fully-qualified pick
     // (``databricks-claude-opus-4-8``), which the harness catalog carries only
@@ -6454,10 +6452,12 @@ function useResolvedComposerModel(
   const sessionModelOverride = useChatStore((s) => s.sessionModelOverride);
   const llmModel = useChatStore((s) => s.llmModel);
   const nativeVendorOwnsModel = useChatStore((s) => s.nativeVendorOwnsModel);
+  const { catalog } = useModelCatalog();
 
   // Native model pickers populate from the snapshot's runner-backed
-  // ``model_options`` field. Claude's rows are the aliases pinned to the
-  // launch-time Databricks catalog; Codex carries richer effort metadata.
+  // ``model_options`` field. Claude reads the served model catalog first, so
+  // its rows carry the version of the live model; the session's own list adds
+  // what it has and the catalog does not. Codex carries richer effort metadata.
   const usesServerModelOptions =
     modelPickerKind === "claude" ||
     modelPickerKind === "codex" ||
@@ -6466,7 +6466,14 @@ function useResolvedComposerModel(
     modelPickerKind === "pi" ||
     modelPickerKind === "opencode";
   const modelOptions: readonly { id: string; label?: string; displayName?: string }[] =
-    usesServerModelOptions ? codexModelOptions : [];
+    modelPickerKind === "claude"
+      ? pickerRows(catalog?.providers.claude, codexModelOptions).map((row) => ({
+          id: row.id,
+          label: pickerRowText(row),
+        }))
+      : usesServerModelOptions
+        ? codexModelOptions
+        : [];
   const isNativeModelPicker = modelPickerKind !== null;
 
   // qwen/goose/cursor/pi/opencode native wrappers pick their model inside
