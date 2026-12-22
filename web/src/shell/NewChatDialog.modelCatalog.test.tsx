@@ -128,7 +128,7 @@ interface HostListRow {
   id: string;
   model: string;
   displayName: string;
-  isDefault: boolean;
+  isDefault?: boolean;
 }
 
 /** The live list with another row marked as the host's default. */

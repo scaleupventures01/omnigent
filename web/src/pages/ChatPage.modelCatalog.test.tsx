@@ -9,7 +9,7 @@ import type * as RunnerHealthProviderModule from "@/hooks/RunnerHealthProvider";
 import type * as AgentLabelsModule from "@/lib/agentLabels";
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "@/store/chatStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Composer, formatStatusModelLabel } from "./ChatPage";
@@ -76,6 +76,7 @@ function renderClaude(codexModelOptions: readonly NativeModelOption[] = LIVE) {
         replyQuotes={[]}
         onRemoveQuote={vi.fn()}
         onClearAllQuotes={vi.fn()}
+        agents={undefined}
         effortLevels={["low", "medium", "high"]}
         showEffort={false}
         showModels
