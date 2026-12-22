@@ -847,4 +847,67 @@ describe("the in-chat remembered model counts for new sessions (contract amendme
     expect(shown).toContain("Opus 5.5");
     expect(sent).toBe("claude-opus-5-5");
   });
+
+  const opusSources = [
+    { from: "the form's value", seed: () => formSaved("claude-native", { model: "opus" }) },
+    { from: "the in-chat value", seed: () => pickedInChat("opus") },
+  ];
+  for (const { from, seed } of opusSources) {
+    it(`A6-1. opus whose own model failed, from ${from}: says which model and uses 5.5`, async () => {
+      const claude = catalogEnv.catalog!.providers.claude;
+      const opus = claude.models.find((m) => m.id === "opus")!;
+      claude.models.push({ ...opus, id: "claude-opus-5-5", model: "claude-opus-5-5" });
+      opus.status = "failed";
+      seed();
+      renderLanding();
+      openAgentConfig("a1");
+      expect(
+        screen.getByText("claude-opus-5-6 is no longer offered. This session will use Opus 5.5."),
+      ).toBeInTheDocument();
+      saveConfig();
+      expect((await submitAndReadBody()).model_override).toBe("claude-opus-5-5");
+    });
+  }
+
+  it("A6-2. a failed saved model while the host list loads: said, and not sent", async () => {
+    catalogEnv.catalog!.providers.claude.models.find((m) => m.id === "haiku")!.status = "failed";
+    formSaved("claude-native", { model: "haiku" });
+    useHostModelOptionsMock.mockImplementation(
+      () =>
+        ({ data: undefined, isLoading: true, isError: false }) as unknown as ReturnType<
+          typeof useHostModelOptions
+        >,
+    );
+    renderLanding();
+    const { page, sent } = await create();
+    expect(page).toContain("haiku is no longer offered. This session will use Sonnet 5.6.");
+    expect(sent).toBe("claude-sonnet-5-6");
+  });
+
+  it("A6-3. an in-chat gateway id of another route: recorded default, no message", async () => {
+    pickedInChat("anthropic/claude-opus-4-8");
+    renderLanding();
+    const { page, sent } = await create();
+    expect(page).not.toContain("no longer offered");
+    expect(sent).toBe("claude-sonnet-5-6");
+  });
+
+  it("A6-4. Codex form: choosing Default sticks, and a later in-chat pick clears it", async () => {
+    pickedInChat("gpt-6-sol");
+    renderLanding();
+    openAgentConfig("a2");
+    expect(field()).toHaveTextContent("gpt-6-sol");
+    openTrigger(field());
+    fireEvent.click(screen.getByRole("option", { name: /^Default/ }));
+    saveConfig();
+    expect((await submitAndReadBody()).model_override).toBe("gpt-6-astra");
+
+    reopen();
+    expect(localStorage.getItem(IN_CHAT_KEY)).toBe("gpt-6-sol");
+    expect((await create("a2")).sent).toBe("gpt-6-astra");
+
+    await useChatStore.getState().setModel("gpt-6-sol");
+    reopen();
+    expect((await create("a2")).sent).toBe("gpt-6-sol");
+  });
 });
