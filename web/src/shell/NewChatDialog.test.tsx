@@ -1,3 +1,4 @@
+import type * as AttachmentsModule from "@/lib/attachments";
 import type * as IdentityModule from "@/lib/identity";
 import type * as UseConversationsModule from "@/hooks/useConversations";
 import type * as AgentLabelsModule from "@/lib/agentLabels";
@@ -28,6 +29,7 @@ import {
 } from "./NewChatDialog";
 import { CapabilitiesProvider } from "@/lib/CapabilitiesContext";
 import type { ServerInfo } from "@/lib/capabilities";
+import { validateAttachments } from "@/lib/attachments";
 import { authenticatedFetch } from "@/lib/identity";
 import {
   useHostModelOptions,
@@ -47,6 +49,12 @@ import { writeHideUnconfiguredHarnesses } from "@/lib/harnessVisibilityPreferenc
 import { setPendingInitialPrompt } from "@/store/chatStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
+// Every file type attaches, so nothing is rejected today. Kept real, but
+// overridable, so the rejection notice's own behaviour stays covered.
+vi.mock("@/lib/attachments", async (importOriginal) => {
+  const actual = await importOriginal<typeof AttachmentsModule>();
+  return { ...actual, validateAttachments: vi.fn(actual.validateAttachments) };
+});
 // Only authenticatedFetch is stubbed (the create POST under test);
 // the module's other exports stay real for any other consumer in the tree.
 vi.mock("@/lib/identity", async (importOriginal) => ({
@@ -2780,28 +2788,39 @@ describe("NewChatLandingScreen attachments", () => {
     expect(screen.queryByText("Drop files here")).toBeNull();
   });
 
-  // An unsupported attachment has to be caught HERE, before the session
-  // exists. Letting it through means the upload only 415s after the session
-  // is created and navigated into — stranding the typed message in a session
-  // the user never wanted.
-  it("rejects an unsupported attachment instead of attaching it", () => {
+  // No type limits (infra#806): the landing composer accepts what the
+  // in-session composer accepts, and shows no rejection notice.
+  it("attaches a zip: no type limits", () => {
     renderLanding();
     const zip = new File([new Uint8Array(10)], "photos.zip", { type: "application/zip" });
     fireEvent.change(screen.getByTestId("new-chat-landing-file-input"), {
       target: { files: [zip] },
     });
-    expect(screen.queryByText("photos.zip")).toBeNull();
-    expect(screen.getByTestId("new-chat-landing-attachment-error").textContent).toContain(
-      "only images, PDF, and text/code files are supported",
-    );
+    expect(screen.getByText("photos.zip")).toBeTruthy();
+    expect(screen.queryByTestId("new-chat-landing-attachment-error")).toBeNull();
   });
 
-  it("keeps the supported files from a mixed drop and names the rejected one", () => {
+  it("attaches every file from a mixed drop", () => {
     renderLanding();
     const composer = screen.getByTestId("new-chat-landing-composer");
     const ok = new File(["hello"], "notes.txt", { type: "text/plain" });
     const zip = new File([new Uint8Array(10)], "photos.zip", { type: "application/zip" });
     fireEvent.drop(composer, { dataTransfer: { files: [ok, zip] } });
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+    expect(screen.getByText("photos.zip")).toBeTruthy();
+    expect(screen.queryByTestId("new-chat-landing-attachment-error")).toBeNull();
+  });
+
+  it("keeps the accepted files, names a rejected one, and clears the notice on remove", () => {
+    renderLanding();
+    const composer = screen.getByTestId("new-chat-landing-composer");
+    const ok = new File(["hello"], "notes.txt", { type: "text/plain" });
+    const bad = new File([new Uint8Array(10)], "photos.zip", { type: "application/zip" });
+    vi.mocked(validateAttachments).mockReturnValueOnce({
+      accepted: [ok],
+      errors: ['"photos.zip" can\'t be attached'],
+    });
+    fireEvent.drop(composer, { dataTransfer: { files: [ok, bad] } });
     expect(screen.getByText("notes.txt")).toBeTruthy();
     expect(screen.queryByText("photos.zip")).toBeNull();
     expect(screen.getByTestId("new-chat-landing-attachment-error").textContent).toContain(
@@ -2818,6 +2837,10 @@ describe("NewChatLandingScreen attachments", () => {
     // composer that can actually be submitted.
     renderLanding();
     const zip = new File([new Uint8Array(10)], "photos.zip", { type: "application/zip" });
+    vi.mocked(validateAttachments).mockReturnValueOnce({
+      accepted: [],
+      errors: ['"photos.zip" can\'t be attached'],
+    });
     fireEvent.change(screen.getByTestId("new-chat-landing-file-input"), {
       target: { files: [zip] },
     });

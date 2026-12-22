@@ -20,6 +20,14 @@
 
 const STORAGE_KEY = "omnigent:last-mode-by-harness";
 
+/**
+ * Stored as a harness's `model` when the user chose Default in the form. An
+ * empty, missing or `default` value says they never chose, so the model picked
+ * in a chat still counts. It is no model id, so a page that does not know it
+ * reads it as an option that is gone and falls back to unselected.
+ */
+export const CHOSE_DEFAULT_MODEL = "__default__";
+
 /** A harness's remembered option knobs (e.g. `{ mode, model, effort }`). */
 export type HarnessOptions = Record<string, string>;
 
@@ -89,5 +97,12 @@ export function writeHarnessOption(
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
   } catch {
     // localStorage quota or access errors shouldn't break the composer.
+  }
+}
+
+/** Forget every harness's "chose Default", so a model picked later in a chat counts. */
+export function clearChosenDefaults(): void {
+  for (const [harness, options] of Object.entries(readMap())) {
+    if (options.model === CHOSE_DEFAULT_MODEL) writeHarnessOption(harness, { model: "" });
   }
 }

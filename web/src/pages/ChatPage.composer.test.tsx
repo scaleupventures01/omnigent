@@ -3,12 +3,20 @@ import type * as UseSessionModule from "@/hooks/useSession";
 import type * as UseHostsModule from "@/hooks/useHosts";
 import type * as RunnerHealthProviderModule from "@/hooks/RunnerHealthProvider";
 import type * as AgentLabelsModule from "@/lib/agentLabels";
+import type * as AttachmentsModule from "@/lib/attachments";
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateAttachments } from "@/lib/attachments";
 import { useChatStore } from "@/store/chatStore";
 
+// Every file type attaches, so nothing is rejected today. Kept real, but
+// overridable, so the rejection notice's own behaviour stays covered.
+vi.mock("@/lib/attachments", async (importOriginal) => {
+  const actual = await importOriginal<typeof AttachmentsModule>();
+  return { ...actual, validateAttachments: vi.fn(actual.validateAttachments) };
+});
 // Composer reads workspace files via a TanStack query hook (for "@"-file
 // mentions). These slash-command tests don't exercise that, so stub the hook
 // to avoid needing a QueryClientProvider around every bare render.
@@ -1517,18 +1525,30 @@ describe("Composer file-attachment focus", () => {
     expect(document.activeElement).toBe(ta);
   });
 
-  it("does not focus the textarea when the attachment is rejected", () => {
-    // An unsupported type is dropped by validateAttachments, so no file is
-    // added — and with nothing attached there's no reason to yank focus back.
+  it("attaches a video too: no type limits", () => {
+    // Calvin 2026-11-11: every file type attaches, so a video is accepted
+    // and focus returns to the textarea like any other attachment.
     render(<Composer {...composerProps()} />);
     const ta = textarea();
     ta.blur();
     expect(document.activeElement).not.toBe(ta);
 
-    const bad = new File([new Uint8Array(10)], "clip.mp4", { type: "video/mp4" });
-    fireEvent.change(fileInput(), { target: { files: [bad] } });
+    const clip = new File([new Uint8Array(10)], "clip.mp4", { type: "video/mp4" });
+    fireEvent.change(fileInput(), { target: { files: [clip] } });
 
-    expect(document.activeElement).not.toBe(ta);
+    expect(document.activeElement).toBe(ta);
+  });
+
+  it("offers every file type in the OS chooser: the attach input has no accept list", () => {
+    // November behaviour stays (infra#806): any file type attaches, so the
+    // hidden input carries an empty `accept`. A list here would grey out
+    // every type it does not name.
+    render(<Composer {...composerProps()} />);
+    expect(fileInput().accept).toBe("");
+
+    const cad = new File([new Uint8Array(10)], "plan.dwg", { type: "application/acad" });
+    fireEvent.change(fileInput(), { target: { files: [cad] } });
+    expect(screen.getByText("plan.dwg")).toBeInTheDocument();
   });
 
   it("clears the rejection notice once the user types", () => {
@@ -1537,6 +1557,10 @@ describe("Composer file-attachment focus", () => {
     // composer that can actually be submitted.
     render(<Composer {...composerProps()} />);
     const bad = new File([new Uint8Array(10)], "clip.mp4", { type: "video/mp4" });
+    vi.mocked(validateAttachments).mockReturnValueOnce({
+      accepted: [],
+      errors: ['"clip.mp4" can\'t be attached'],
+    });
     fireEvent.change(fileInput(), { target: { files: [bad] } });
     expect(screen.getByText(/can't be attached/)).toBeTruthy();
 

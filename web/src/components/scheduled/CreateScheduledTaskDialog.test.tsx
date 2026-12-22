@@ -20,14 +20,21 @@ import * as agentsHook from "@/hooks/useAvailableAgents";
 import * as hostsHook from "@/hooks/useHosts";
 import * as scheduledHooks from "@/hooks/useScheduledTasks";
 import type { AvailableAgent } from "@/hooks/useAvailableAgents";
+import { cloneCatalog, MODEL_CATALOG } from "@/lib/__fixtures__/modelCatalog";
 
 vi.mock("@/hooks/useAvailableAgents", () => ({ useAvailableAgents: vi.fn() }));
-// useHostModelOptions is consumed by the ModelEffortFields sub-form (model
-// dropdown source). Returning no data makes it fall back to the static Claude
-// alias list, which is what a no-host-pinned scheduled task uses anyway.
+// useHostModelOptions is consumed by the ModelEffortFields sub-form (the live
+// host list). It answers nothing here, so the Model rows come from the served
+// catalog below.
 vi.mock("@/hooks/useHosts", () => ({
   useHosts: vi.fn(),
   useHostModelOptions: vi.fn(() => ({ data: undefined })),
+}));
+// The served model catalog (infra#806) is where the Model select's rows come
+// from. A test can replace it through catalogEnv.catalog.
+const catalogEnv = vi.hoisted(() => ({ catalog: null as unknown }));
+vi.mock("@/hooks/useModelCatalog", () => ({
+  useModelCatalog: () => ({ catalog: catalogEnv.catalog, isLoading: false }),
 }));
 vi.mock("@/hooks/useScheduledTasks", () => ({
   useCreateScheduledTask: vi.fn(),
@@ -149,6 +156,7 @@ const mutateAsync = vi.fn();
 const updateMutateAsync = vi.fn();
 
 beforeEach(() => {
+  catalogEnv.catalog = cloneCatalog(MODEL_CATALOG);
   mutateAsync.mockReset().mockResolvedValue({ id: "st_new" });
   updateMutateAsync.mockReset().mockResolvedValue({ id: "st_1" });
   vi.mocked(agentsHook.useAvailableAgents).mockReturnValue({
@@ -394,10 +402,10 @@ describe("CreateScheduledTaskDialog submit", () => {
     expect(arg.timezone.length).toBeGreaterThan(0);
   });
 
-  // With the model/effort controls left at their Default (unselected) state, the
-  // create body carries agent_id and NO model_override / reasoning_effort,
-  // whether the pick is a bare harness (claude-native) or a plain agent (polly).
-  it("maps a bare-harness pick to its agent_id, never sends model/effort", async () => {
+  // With the model/effort controls left at Default, a new Claude task sends the
+  // model the catalog recorded as the default (contract amendment 3) and no
+  // effort. A plain agent (polly) still sends neither.
+  it("maps a bare-harness pick to its agent_id and sends the recorded default model, no effort", async () => {
     renderDialog();
     fireEvent.change(screen.getByTestId("task-name-input"), { target: { value: "N" } });
     fireEvent.change(screen.getByTestId("task-prompt-input"), { target: { value: "P" } });
@@ -406,7 +414,7 @@ describe("CreateScheduledTaskDialog submit", () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const arg = mutateAsync.mock.calls[0][0];
     expect(arg.agentId).toBe("ag_claude_native");
-    expect(arg).not.toHaveProperty("modelOverride");
+    expect(arg.modelOverride).toBe("claude-sonnet-5-6");
     expect(arg).not.toHaveProperty("reasoningEffort");
   });
 
@@ -681,7 +689,7 @@ describe("CreateScheduledTaskDialog model + effort controls", () => {
 
     // Pick a model (keyboard is the reliable jsdom path for Radix Select).
     fireEvent.keyDown(screen.getByTestId("task-model-trigger"), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Opus 5.6" }));
     // Pick an effort.
     fireEvent.keyDown(screen.getByTestId("task-effort-trigger"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("option", { name: "High" }));
@@ -693,7 +701,8 @@ describe("CreateScheduledTaskDialog model + effort controls", () => {
     expect(arg.reasoningEffort).toBe("high");
   });
 
-  it("omits model + effort on create when both are left at Default", async () => {
+  it("with no catalog, omits both model and effort on create when both are left at Default", async () => {
+    catalogEnv.catalog = null;
     renderDialog();
     fireEvent.change(screen.getByTestId("task-name-input"), { target: { value: "N" } });
     fireEvent.change(screen.getByTestId("task-prompt-input"), { target: { value: "P" } });
@@ -717,7 +726,7 @@ describe("CreateScheduledTaskDialog model + effort controls", () => {
       />,
     );
     // Prefilled selections surface as the trigger's shown value.
-    expect(screen.getByTestId("task-model-trigger")).toHaveTextContent("Sonnet 4.6");
+    expect(screen.getByTestId("task-model-trigger")).toHaveTextContent("Sonnet 5.6");
     expect(screen.getByTestId("task-effort-trigger")).toHaveTextContent("Medium");
   });
 

@@ -66,7 +66,7 @@ import { cn } from "@/lib/utils";
 import { QueuedMessagesStrip } from "@/pages/QueuedMessagesStrip";
 import { TranscriptScrollbar } from "@/pages/TranscriptScrollbar";
 import { TurnRail, type Turn } from "@/pages/TurnRail";
-import { attachmentKey, validateAttachments } from "@/lib/attachments";
+import { ATTACHMENT_ACCEPT, attachmentKey, validateAttachments } from "@/lib/attachments";
 import { useSurfaceFrontmost } from "@/hooks/useNativeServerSwitcher";
 import {
   isIOSShell,
@@ -105,8 +105,16 @@ import {
   liveCandidateAssistantIndex,
 } from "@/lib/renderItems";
 import { getCurrentAuthorId } from "@/lib/identity";
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { isClaudeNativeAlias } from "@/lib/claudeNativeModels";
 import { codexEffortLevelsForModel, findNativeModelOption } from "@/lib/codexNativeModels";
+import {
+  claudeModelLabel,
+  findPickerRow,
+  modelLabel as catalogModelLabel,
+  pickerRowText,
+  pickerRows,
+} from "@/lib/modelCatalog";
+import { isGlmAgent } from "@/lib/glmModels";
 import {
   composerAttachmentKey,
   consumePendingInitialPrompt,
@@ -137,6 +145,7 @@ import { useMentionBrowser } from "@/hooks/useMentionBrowser";
 export { detectMentionAt, mentionMarkerFor };
 export type { MentionItem, MentionState };
 import { useSession } from "@/hooks/useSession";
+import { useModelCatalog } from "@/hooks/useModelCatalog";
 import { useSessionRunnerOnline } from "@/hooks/RunnerHealthProvider";
 import { useRefreshSessionStateOnRunnerOnline } from "@/hooks/useSessionOnlineRefresh";
 import {
@@ -205,6 +214,16 @@ import { GoalControl, GoalStatusPill, useGoalState, type Goal } from "@/componen
 import { copyText } from "@/lib/clipboard";
 import { showToast } from "@/components/ui/toast";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
+import {
+  finiteStatusNumber,
+  formatMoneyK,
+  providerUsageWindow,
+  rateLimitLeftDays,
+  rateLimitLeftHours,
+  type ProviderId,
+  type ProviderRateLimitsData,
+  type StatuslineData,
+} from "@/lib/statuslineMetrics";
 
 // Matches both wordings the native executors emit: "[Attached: <path>]"
 // (claude/pi/cursor) and "[Attached file: <path>]" (codex). Capturing group
@@ -4184,9 +4203,9 @@ function ContextRing({ contextWindow, tokensUsed }: { contextWindow: number; tok
  *
  * @param model - Model override or bound agent model id.
  * @param codexModelOptions - Native model metadata, when available.
- * @returns The advertised display label for known native models, a local Claude alias
- *   label for Claude native tiers, the raw model id otherwise, or ``null``
- *   when no model is known.
+ * @returns The label read from a Claude row's live model id, the advertised
+ *   display label for other known native models, the raw model id otherwise,
+ *   or ``null`` when no model is known.
  */
 export function formatStatusModelLabel(
   model: string | null,
@@ -4194,11 +4213,13 @@ export function formatStatusModelLabel(
 ): string | null {
   const raw = model?.trim();
   if (!raw) return null;
-  const lower = raw.toLowerCase();
-  const codexOption = findNativeModelOption(codexModelOptions, raw);
-  if (codexOption) return codexOption.displayName ?? codexOption.id;
-  const known = CLAUDE_NATIVE_MODELS.find((m) => m.id === lower);
-  if (known) return known.label;
+  const option = findNativeModelOption(codexModelOptions, raw);
+  if (option) return claudeModelLabel(option.model) ?? option.displayName ?? option.id;
+  // A bare alias with no row to read a version from still reads as a name.
+  if (isClaudeNativeAlias(raw.toLowerCase())) {
+    const name = raw.replaceAll("_", " ");
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
   return raw;
 }
 
@@ -4289,6 +4310,7 @@ function ComposerStatusLine({
   onHostReconnect?: () => void;
 }) {
   const conversationId = useChatStore((s) => s.conversationId);
+  const { session: statusLineSession } = useSession(conversationId);
   const contextWindow = useChatStore((s) => s.contextWindow);
   const tokensUsed = useChatStore((s) => s.tokensUsed);
   const codexPlanMode = useChatStore((s) => s.codexPlanMode);
@@ -4296,39 +4318,148 @@ function ComposerStatusLine({
   // alongside contextWindow — so the branch reads from the same store as
   // the other status-line values rather than a separate fetch.
   const gitBranch = useChatStore((s) => s.gitBranch);
+  const [statusline, setStatusline] = useState<StatuslineData | null>(null);
+  const [providerLimits, setProviderLimits] = useState<ProviderRateLimitsData | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
-  // Host binding drives whether the HostBadge has anything to show — read it
-  // from the same source the badge does so the tray's render guard matches.
-  const { session } = useSession(conversationId);
-  const isHostBound = !!session?.hostId;
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadStatusline() {
+      setNow(Date.now());
+      try {
+        // oxlint-disable-next-line eslint/no-restricted-globals -- This lookup uses the page origin.
+        const response = await fetch("/__metrics/statusline", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = (await response.json()) as StatuslineData;
+        if (mounted) setStatusline(data);
+      } catch {
+        // Keep the last successful value so stale data is visibly muted.
+      }
+    }
+
+    async function loadRateLimits() {
+      setNow(Date.now());
+      try {
+        // oxlint-disable-next-line eslint/no-restricted-globals -- This lookup uses the page origin.
+        const response = await fetch("/__metrics/ratelimits", { cache: "no-store" });
+        if (!response.ok) {
+          if (mounted) setProviderLimits(null);
+          return;
+        }
+        const data = (await response.json()) as ProviderRateLimitsData;
+        if (mounted) setProviderLimits(data);
+      } catch {
+        if (mounted) setProviderLimits(null);
+      }
+    }
+
+    void loadStatusline();
+    void loadRateLimits();
+    const interval = window.setInterval(() => {
+      void loadStatusline();
+      void loadRateLimits();
+    }, 30_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(interval);
+    };
+  }, []);
 
   const showBranch = !!conversationId && !!gitBranch;
   // Host indicator (green/red dot + host name), left of the worktree branch.
-  // Hidden on sub-agent sessions — the header's child-session slot owns the
+  // Hidden on sub-agent sessions. The header's child-session slot owns the
   // back affordance there, mirroring where this badge used to live. HostBadge
-  // self-hides when the session isn't host-bound, so also gate on isHostBound
-  // (below) before treating the badge as a reason to render the tray.
-  const showHost = !!conversationId && !isSubAgentSession;
+  // self-hides when the session isn't host-bound.
+  const showHost = !!conversationId && !isSubAgentSession && statusLineSession?.hostId != null;
   const showPlanMode = !!conversationId && codexPlanMode;
   const showGoal = !!conversationId && goal != null;
   // contextWindow > 0: the SSE path validates it but the snapshot path doesn't, and 0/0 → "NaN%".
   const showRing =
     !!conversationId && contextWindow != null && contextWindow > 0 && tokensUsed != null;
-  // A host-bound session shows the badge, so the tray must render for it even
-  // with no branch/ring yet — otherwise the host + context footer vanishes for
-  // sessions with no worktree branch (e.g. codex) until the ring populates.
-  // This also keeps the offline host's reconnect affordance on screen, since
-  // the badge is where it lives and an unreachable session often has no
-  // branch/ring at all.
-  const showHostBadge = showHost && isHostBound;
-  if (!showBranch && !showPlanMode && !showGoal && !showRing && !showHostBadge) return null;
+  const showMetrics = statusline != null || providerLimits != null;
+
+  const cashValue = statusline?.cash?.value;
+  const cashDisplay = statusline?.cash?.display ?? formatMoneyK(cashValue);
+  const statuslineUpdated =
+    statusline?.updated ??
+    (finiteStatusNumber(statusline?.capturedAtMs) ? statusline.capturedAtMs / 1000 : undefined);
+  const stale = !finiteStatusNumber(statuslineUpdated) || now / 1000 - statuslineUpdated > 1800;
+  const cashClass = stale
+    ? "text-muted-foreground"
+    : !finiteStatusNumber(cashValue)
+      ? "text-muted-foreground"
+      : cashValue < 3000
+        ? "text-red-400"
+        : cashValue < 6000
+          ? "text-yellow-400"
+          : "text-green-400";
+
+  // Same severity thresholds as the terminal status line: red >=90, yellow >=70.
+  const rlUsedClass = (pct: number) =>
+    pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : undefined;
+
+  const providerDefinitions: readonly { id: ProviderId; label: string }[] = [
+    { id: "claude", label: "Claude" },
+    { id: "chatgpt", label: "ChatGPT" },
+    { id: "glm", label: "GLM" },
+  ];
+
+  const providerSegments = providerDefinitions.map(({ id, label }) => {
+    const fiveHour = providerUsageWindow(providerLimits, id, "fiveHour");
+    const weekly = providerUsageWindow(providerLimits, id, "weekly");
+    const unavailable = fiveHour == null && weekly == null;
+
+    return (
+      <span
+        key={id}
+        data-testid={`provider-usage-${id}`}
+        className={cn("flex-none whitespace-nowrap", unavailable && "text-muted-foreground")}
+      >
+        <strong className="font-semibold">{label}</strong>{" "}
+        {/* Providers dropped the 5h window (Calvin 2026-11-09): show it only when one is reported. */}
+        {fiveHour != null && (
+          <>
+            5h{" "}
+            <span className={rlUsedClass(fiveHour.usedPercent)}>
+              {Math.round(fiveHour.usedPercent)}%
+            </span>
+            {` (${rateLimitLeftHours(fiveHour.resetsAt - now / 1000)} left)`}
+            {"  "}
+          </>
+        )}
+        wk{" "}
+        {weekly == null ? (
+          "n/a"
+        ) : (
+          <>
+            <span className={rlUsedClass(weekly.usedPercent)}>
+              {Math.round(weekly.usedPercent)}%
+            </span>
+            {` (${rateLimitLeftDays(weekly.resetsAt - now / 1000)} left)`}
+          </>
+        )}
+      </span>
+    );
+  });
+
+  const metricSegments = [
+    <span key="cash" className={cn("flex-none whitespace-nowrap", cashClass)}>
+      Cash {cashDisplay}
+    </span>,
+    ...providerSegments,
+  ];
+
+  if (!showHost && !showBranch && !showPlanMode && !showGoal && !showRing && !showMetrics) {
+    return null;
+  }
 
   return (
     <div
       data-testid="composer-status-line"
       className={cn(
         // -mt-4 tucks under the card; pt-5.5 keeps content below the overlap.
-        "mx-auto -mt-4 flex w-full items-center gap-3 rounded-b-2xl px-4 pb-1.5 pt-5.5",
+        "mx-auto -mt-4 flex w-full shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-b-2xl px-4 pb-1.5 pt-5.5",
         CHAT_COLUMN_WIDTH,
       )}
     >
@@ -4360,6 +4491,17 @@ function ComposerStatusLine({
         {showGoal && goal && <GoalStatusPill goal={goal} />}
         {showRing && <ContextRing contextWindow={contextWindow} tokensUsed={tokensUsed} />}
       </div>
+      {showMetrics && (
+        <div
+          data-testid="omni-metrics"
+          className={cn(
+            "flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm font-normal",
+            stale ? "text-muted-foreground [&_*]:!text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {metricSegments}
+        </div>
+      )}
     </div>
   );
 }
@@ -5318,7 +5460,7 @@ export function Composer({
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,application/pdf,text/*,application/json"
+        accept={ATTACHMENT_ACCEPT}
         className="hidden"
         onChange={(e) => {
           if (e.target.files) {
@@ -6109,20 +6251,14 @@ export function shouldShowPollyCodexGoalControl(
 
 /**
  * Highlight a model row when ``selectedModel`` is null by matching the
- * bound spec ``llmModel`` to its tier alias (e.g.
+ * bound spec ``llmModel`` to its row id (e.g.
  * ``"anthropic/claude-opus-4-8"`` matches ``"opus"``).
  *
- * Sonnet 5 is special-cased both ways: its concrete id ("...-sonnet-5")
- * would otherwise substring-match the generic "sonnet" row (since "sonnet"
- * is itself a substring), and its own opt-in row id ("sonnet_5") never
- * literally appears in a hyphenated concrete id. The default "sonnet" row
- * stays bound to the older Sonnet (4.6), which collapses to it normally.
+ * There is one row per tier: the served catalog says which model a tier's
+ * row runs, so a session on any Sonnet lights the Sonnet row.
  */
 export function isModelImplicitlySelected(modelId: string, llmModel: string | null): boolean {
   if (!llmModel) return false;
-  const isSonnet5 = llmModel.includes("sonnet-5") || llmModel.includes("sonnet_5");
-  if (modelId === "sonnet_5") return isSonnet5;
-  if (modelId === "sonnet" && isSonnet5) return false;
   return llmModel === modelId || llmModel.endsWith(`/${modelId}`) || llmModel.includes(modelId);
 }
 
@@ -6229,7 +6365,9 @@ function SessionConfigModal({
 
   // The Select value: the router sentinel when routing is drafted on, else the
   // drafted model, else the "Default" sentinel (no override).
-  const modelValue = draftRoutingOn ? MODEL_SELECT_SMART : (draftModelId ?? MODEL_SELECT_DEFAULT);
+  // A saved alias shows as the row it names.
+  const draftRowId = findPickerRow(modelOptions, draftModelId)?.id ?? draftModelId;
+  const modelValue = draftRoutingOn ? MODEL_SELECT_SMART : (draftRowId ?? MODEL_SELECT_DEFAULT);
 
   const onModelChange = (value: string) => {
     if (value === MODEL_SELECT_SMART) {
@@ -6310,7 +6448,7 @@ function SessionConfigModal({
 
   const modelSelectOptions = useMemo(() => {
     const catalog = usesServerModelOptions
-      ? modelOptions.map((m) => ({ id: m.id, label: m.displayName ?? m.id }))
+      ? modelOptions.map((m) => ({ id: m.id, label: m.label ?? m.displayName ?? m.id }))
       : modelOptions.map((m) => ({ id: m.id, label: m.label ?? m.id }));
     // Smart Routing pins the router's fully-qualified pick
     // (``databricks-claude-opus-4-8``), which the harness catalog carries only
@@ -6320,11 +6458,14 @@ function SessionConfigModal({
     // names the model the session is actually on, matching the status label
     // below the composer. Nothing is submitted for an untouched row — `save`
     // re-pins only a changed draft.
-    if (draftModelId === null || catalog.some((option) => option.id === draftModelId)) {
-      return catalog;
+    // The session's current model stays offered after another one is drafted.
+    for (const id of [resolvedModelId, draftModelId]) {
+      if (id === null || findPickerRow(modelOptions, id) !== null) continue;
+      if (catalog.some((option) => option.id === id)) continue;
+      catalog.push({ id, label: id === resolvedModelId ? (modelLabel ?? id) : id });
     }
-    return [...catalog, { id: draftModelId, label: modelLabel ?? draftModelId }];
-  }, [usesServerModelOptions, modelOptions, draftModelId, modelLabel]);
+    return catalog;
+  }, [usesServerModelOptions, modelOptions, resolvedModelId, draftModelId, modelLabel]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -6345,7 +6486,7 @@ function SessionConfigModal({
                 offerSmartRouting={costRoutingEligible}
                 testId="composer-config-model"
                 models={modelSelectOptions}
-                activeModelId={draftModelId}
+                activeModelId={draftRowId}
               />
             </ConfigRow>
           )}
@@ -6633,10 +6774,14 @@ function useResolvedComposerModel(
   const sessionModelOverride = useChatStore((s) => s.sessionModelOverride);
   const llmModel = useChatStore((s) => s.llmModel);
   const nativeVendorOwnsModel = useChatStore((s) => s.nativeVendorOwnsModel);
+  const boundAgentName = useChatStore((s) => s.boundAgentName);
+  const { catalog } = useModelCatalog();
 
   // Native model pickers populate from the snapshot's runner-backed
-  // ``model_options`` field. Claude's rows are the aliases pinned to the
-  // launch-time Databricks catalog; Codex carries richer effort metadata.
+  // ``model_options`` field. Claude, ChatGPT and GLM read the served model
+  // catalog first, which hides a failed model and marks an untested one; the
+  // session's own list adds what it has and the catalog does not. ChatGPT and
+  // GLM sessions share the codex picker and are told apart by their agent.
   const usesServerModelOptions =
     modelPickerKind === "claude" ||
     modelPickerKind === "codex" ||
@@ -6644,8 +6789,33 @@ function useResolvedComposerModel(
     modelPickerKind === "kiro" ||
     modelPickerKind === "pi" ||
     modelPickerKind === "opencode";
-  const modelOptions: readonly { id: string; label?: string; displayName?: string }[] =
-    usesServerModelOptions ? codexModelOptions : [];
+  const catalogProvider =
+    modelPickerKind === "claude"
+      ? "claude"
+      : modelPickerKind === "codex"
+        ? isGlmAgent(boundAgentName === null ? null : { name: boundAgentName })
+          ? "glm"
+          : "codex"
+        : null;
+  const modelOptions: readonly {
+    id: string;
+    model?: string | null;
+    aliases?: readonly string[];
+    label?: string;
+    displayName?: string;
+  }[] =
+    catalogProvider !== null
+      ? pickerRows(
+          catalog?.providers[catalogProvider],
+          codexModelOptions,
+          // A codex-native row keeps the name the session's status label shows.
+          catalogProvider === "claude"
+            ? catalogModelLabel
+            : (row) => row.displayName || row.name || row.id,
+        ).map((row) => ({ ...row, label: pickerRowText(row) }))
+      : usesServerModelOptions
+        ? codexModelOptions
+        : [];
   const isNativeModelPicker = modelPickerKind !== null;
 
   // qwen/goose/cursor/pi/opencode native wrappers pick their model inside

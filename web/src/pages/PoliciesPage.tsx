@@ -33,11 +33,12 @@ import {
   type DefaultPolicy,
 } from "@/hooks/useDefaultPolicies";
 import { usePolicyRegistry, type PolicyRegistryEntry } from "@/hooks/usePolicies";
-import { CLAUDE_NATIVE_MODELS } from "@/lib/claudeNativeModels";
+import { policyModelValues } from "@/lib/modelCatalog";
 import { getCurrentIsAdmin, resolveIdentity } from "@/lib/identity";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { isSingleUserMode } from "@/lib/capabilities";
 import { coercePolicyParams } from "@/lib/policyParams";
+import { useModelCatalog } from "@/hooks/useModelCatalog";
 
 // ---------------------------------------------------------------------------
 // Add-policy dialog (registry-driven, same UX as session policies)
@@ -58,6 +59,7 @@ function AddDefaultPolicyDialog({
   const [factoryParams, setFactoryParams] = useState<Record<string, string>>({});
   const [paramError, setParamError] = useState<string | null>(null);
   const addPolicy = useAddDefaultPolicy();
+  const { catalog } = useModelCatalog();
 
   const entry = registry.find((r) => r.handler === selected);
   const rawSchema = entry?.params_schema as
@@ -77,7 +79,9 @@ function AddDefaultPolicyDialog({
       }
     | null
     | undefined;
-  const modelIds = useMemo(() => CLAUDE_NATIVE_MODELS.map((m) => m.id), []);
+  // The served catalog's Claude rows, each as a value the server's substring
+  // rule can match. A failed model is not offered.
+  const modelIds = useMemo(() => policyModelValues(catalog?.providers.claude), [catalog]);
   const properties = useMemo(() => {
     const props = rawSchema?.properties ?? {};
     if (!modelIds.length) return props;
