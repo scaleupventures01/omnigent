@@ -25,6 +25,15 @@ export const CLAUDE_NATIVE_MODELS = [
 ] as const;
 
 /**
+ * Whether `model`, already lower-cased, is one of the alias ids above.
+ * The list is for matching only: which model an alias runs is read from
+ * the live row, never from here.
+ */
+export function isClaudeNativeAlias(model: string): boolean {
+  return CLAUDE_NATIVE_MODELS.some((m) => m.id === model);
+}
+
+/**
  * Is `model` something a Claude Code (claude-native) session can actually
  * run — i.e. a Claude model rather than a foreign harness's id?
  *
@@ -46,5 +55,5 @@ export const CLAUDE_NATIVE_MODELS = [
 export function isClaudeNativeModel(model: string | null | undefined): boolean {
   if (model == null) return false;
   const id = model.toLowerCase();
-  return CLAUDE_NATIVE_MODELS.some((m) => m.id === id) || id.includes("claude");
+  return isClaudeNativeAlias(id) || id.includes("claude");
 }
