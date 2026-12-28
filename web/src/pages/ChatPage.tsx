@@ -216,6 +216,7 @@ import { showToast } from "@/components/ui/toast";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import {
   finiteStatusNumber,
+  formatFreeDisk,
   formatMoneyK,
   providerUsageWindow,
   rateLimitLeftDays,
@@ -4395,6 +4396,15 @@ function ComposerStatusLine({
           ? "text-yellow-400"
           : "text-green-400";
 
+  // Same floors as the Mini's disk cleanup: red under 5 GB, yellow under 30 GB.
+  const diskFree = statusline?.disk?.freeBytes;
+  const diskClass =
+    (diskFree ?? 0) < 5e9
+      ? "text-red-400"
+      : (diskFree ?? 0) < 30e9
+        ? "text-yellow-400"
+        : "text-green-400";
+
   // Same severity thresholds as the terminal status line: red >=90, yellow >=70.
   const rlUsedClass = (pct: number) =>
     pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : undefined;
@@ -4448,6 +4458,17 @@ function ComposerStatusLine({
       Cash {cashDisplay}
     </span>,
     ...providerSegments,
+    // data-live: read on every request, so it keeps its color when the row is stale.
+    finiteStatusNumber(diskFree) && (
+      <span
+        key="disk"
+        data-testid="mini-disk-free"
+        data-live
+        className={cn("flex-none whitespace-nowrap", diskClass)}
+      >
+        Mini disk {formatFreeDisk(diskFree)} free
+      </span>
+    ),
   ];
 
   if (!showHost && !showBranch && !showPlanMode && !showGoal && !showRing && !showMetrics) {
@@ -4496,7 +4517,9 @@ function ComposerStatusLine({
           data-testid="omni-metrics"
           className={cn(
             "flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm font-normal",
-            stale ? "text-muted-foreground [&_*]:!text-muted-foreground" : "text-foreground",
+            stale
+              ? "text-muted-foreground [&_*:not([data-live])]:!text-muted-foreground"
+              : "text-foreground",
           )}
         >
           {metricSegments}

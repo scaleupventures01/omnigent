@@ -25,6 +25,10 @@ export interface StatuslineData {
   net?: {
     direction?: string;
   };
+  /** Mac mini internal disk, measured by the server on every request. */
+  disk?: {
+    freeBytes?: number;
+  };
 }
 
 export function finiteStatusNumber(value: unknown): value is number {
@@ -115,6 +119,12 @@ export function rateLimitLeftDays(secondsLeft: number): string {
   if (secondsLeft <= 0) return "now";
   if (secondsLeft >= 86400) return `${Math.floor(secondsLeft / 86400)}d`;
   return `${Math.floor(secondsLeft / 3600)}h`;
+}
+
+/** Free disk in decimal GB (as macOS reports it), rounded down: "4.9 GB", "29 GB". */
+export function formatFreeDisk(bytes: number): string {
+  const gb = bytes / 1e9;
+  return gb < 10 ? `${(Math.floor(gb * 10) / 10).toFixed(1)} GB` : `${Math.floor(gb)} GB`;
 }
 
 export function metricPercent(value: unknown, target: unknown): number | null {
