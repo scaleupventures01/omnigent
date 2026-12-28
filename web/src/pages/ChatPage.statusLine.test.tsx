@@ -508,6 +508,59 @@ describe("Composer provider usage status", () => {
   });
 });
 
+describe("Mac mini free disk in the status line", () => {
+  const GB = 1_000_000_000;
+  let feed: Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/__metrics/ratelimits")
+          ? ({ ok: false } as Response)
+          : ({ ok: true, json: async () => feed } as Response),
+      ),
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [0.22, "0.2 GB", "text-red-400"],
+    [4.99, "4.9 GB", "text-red-400"],
+    [5, "5.0 GB", "text-yellow-400"],
+    [29.99, "29 GB", "text-yellow-400"],
+    [30, "30 GB", "text-green-400"],
+  ])("shows %s GB free as %s with %s", async (free, text, color) => {
+    feed = { updated: Date.now() / 1000, disk: { freeBytes: free * GB } };
+    renderComposer();
+    const disk = await screen.findByTestId("mini-disk-free");
+    expect(disk).toHaveTextContent(`Mini disk ${text} free`);
+    expect(disk).toHaveClass(color);
+  });
+
+  // A full disk also stops the cash refresh from writing, so the warning must
+  // not be greyed out along with the stale business numbers.
+  it("keeps its warning color when the business numbers are stale", async () => {
+    feed = { updated: 1, cash: { value: 8000 }, disk: { freeBytes: GB } };
+    renderComposer();
+    const disk = await screen.findByTestId("mini-disk-free");
+    expect(disk).toHaveClass("text-red-400");
+    expect(disk).toHaveAttribute("data-live");
+    expect(screen.getByTestId("omni-metrics").className).toContain("[&_*:not([data-live])]");
+  });
+
+  it("is hidden when the server reports no reading", async () => {
+    feed = { updated: Date.now() / 1000, cash: { value: 8000 } };
+    renderComposer();
+    await screen.findByTestId("omni-metrics");
+    expect(screen.queryByTestId("mini-disk-free")).toBeNull();
+  });
+});
+
 describe("rateLimitLeftDays", () => {
   it("counts days at a day or more and switches to hours under a day", () => {
     expect(rateLimitLeftDays(2 * 86400 + 5)).toBe("2d");
