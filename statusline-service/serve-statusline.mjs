@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, statfs } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -6,12 +6,25 @@ import path from 'node:path';
 const HOST = '127.0.0.1';
 const PORT = 6789;
 const DATA_PATH = process.env.OMNI_STATUSLINE_DATA ?? path.join(homedir(), '.claude', 'statusline-data.json');
+const DISK_PATH = process.env.OMNI_STATUSLINE_DISK_PATH ?? homedir();
 const ALLOWED_ORIGINS = new Set([
   'http://localhost:6767',
   'http://127.0.0.1:6767',
   'http://localhost:6768',
   'http://127.0.0.1:6768',
 ]);
+
+// Free space on this machine's internal disk, read on every request. A failed
+// read is omitted, never reported as zero.
+async function readDisk() {
+  try {
+    const { bavail, bsize } = await statfs(DISK_PATH);
+    return { freeBytes: bavail * bsize };
+  } catch (error) {
+    console.error('Failed to read free disk space:', error);
+    return undefined;
+  }
+}
 
 function corsHeaders(request) {
   const origin = request.headers.origin;
@@ -52,13 +65,14 @@ const server = createServer(async (request, response) => {
 
   try {
     const contents = await readFile(DATA_PATH, 'utf8');
-    JSON.parse(contents);
+    const data = JSON.parse(contents);
+    data.disk = await readDisk();
     response.writeHead(200, {
       ...headers,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
     });
-    response.end(contents);
+    response.end(JSON.stringify(data));
   } catch (error) {
     console.error('Failed to serve statusline data:', error);
     response.writeHead(500, {
