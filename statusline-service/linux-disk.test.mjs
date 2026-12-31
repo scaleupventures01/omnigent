@@ -89,7 +89,9 @@ test('only one read runs at a time', async () => {
     return new Promise((resolve) => { finish = resolve; });
   });
   const first = reader.refresh();
-  await reader.refresh();
+  // Not awaited: without the guard this second read would never settle.
+  void reader.refresh();
+  await settle();
   assert.equal(started, 1);
   finish(fresh(41));
   await first;
