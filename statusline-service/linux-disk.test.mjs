@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createLinuxDiskReader, parseLinuxRecord, readLinuxDiskConfig } from './linux-disk.mjs';
+import { createLinuxDiskReader, parseLinuxRecord, readLinuxDiskConfig, runReadRecord } from './linux-disk.mjs';
 
 const MINUTE = 60_000;
 const T0 = Date.parse('2026-12-31T17:00:00Z');
@@ -221,6 +221,11 @@ test('an unreachable server leaves every other reading in place', async () => {
     assert.equal(body.cash.value, 5);
     assert.ok(body.disk.freeBytes > 0);
   });
+});
+
+test('a failed read names the reason ssh gave', async () => {
+  const options = { key: '/keys/k', host: '-c', timeoutMs: 5000 };
+  await assert.rejects(runReadRecord({ ...options, ssh: '/bin/ls' }), /ssh failed \(\d+\) \S+/);
 });
 
 test('with no host set, ssh is never started and linux is omitted', async () => {

@@ -32,8 +32,9 @@ export function runReadRecord({ ssh, key, host, timeoutMs }) {
     'read-record',
   ];
   return new Promise((resolve, reject) => {
-    execFile(ssh, args, { timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout) => {
-      if (error) reject(new Error(error.killed ? `no answer in ${timeoutMs} ms` : `ssh failed (${error.code})`));
+    execFile(ssh, args, { timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
+      const reason = stderr.trim().split('\n').pop();
+      if (error) reject(new Error(error.killed ? `no answer in ${timeoutMs} ms` : `ssh failed (${error.code}) ${reason}`));
       else resolve(stdout);
     });
   });
