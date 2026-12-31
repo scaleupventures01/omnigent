@@ -4,7 +4,7 @@ import type * as UseHostsModule from "@/hooks/useHosts";
 import type * as RunnerHealthProviderModule from "@/hooks/RunnerHealthProvider";
 import type * as AgentLabelsModule from "@/lib/agentLabels";
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useChatStore } from "@/store/chatStore";
@@ -558,6 +558,79 @@ describe("Mac mini free disk in the status line", () => {
     renderComposer();
     await screen.findByTestId("omni-metrics");
     expect(screen.queryByTestId("mini-disk-free")).toBeNull();
+  });
+});
+
+describe("Linux server free disk in the status line", () => {
+  const GB = 1_000_000_000;
+  let feed: Record<string, unknown> | null;
+  const linux = (free: unknown, ageSeconds = 30) => ({
+    freeBytes: free,
+    checkedAt: new Date(Date.now() - ageSeconds * 1000).toISOString(),
+  });
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/__metrics/ratelimits") || feed == null
+          ? ({ ok: false } as Response)
+          : ({ ok: true, json: async () => feed } as Response),
+      ),
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [0, "0.0 GB", "text-red-400"],
+    [39, "39 GB", "text-red-400"],
+    [39.99, "39 GB", "text-red-400"],
+    [40, "40 GB", "text-green-400"],
+    [41, "41 GB", "text-green-400"],
+  ])("shows %s GB free as %s with %s", async (free, text, color) => {
+    feed = { updated: 1, disk: { freeBytes: 60 * GB }, linux: linux(free * GB) };
+    renderComposer();
+    const item = await screen.findByTestId("linux-disk-free");
+    expect(item).toHaveTextContent(`Linux ${text} free`);
+    expect(item).toHaveClass(color);
+    expect(item).toHaveAttribute("data-live");
+    expect(
+      screen.getByTestId("mini-disk-free").compareDocumentPosition(item) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it.each([
+    ["is absent", () => undefined],
+    ["was measured over 5 minutes ago", () => linux(41 * GB, 301)],
+    ["has no time", () => ({ freeBytes: 41 * GB })],
+    ["has an unreadable time", () => ({ freeBytes: 41 * GB, checkedAt: "soon" })],
+    ["is not a number", () => linux("41")],
+    ["is negative", () => linux(-1)],
+  ])("is hidden when the reading %s", async (_name, reading) => {
+    feed = { updated: 1, disk: { freeBytes: 60 * GB }, linux: reading() };
+    renderComposer();
+    await screen.findByTestId("mini-disk-free");
+    expect(screen.queryByTestId("linux-disk-free")).toBeNull();
+  });
+
+  // The page keeps its last feed when the service stops answering.
+  it("disappears when the feed stops and the reading passes 5 minutes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    feed = { updated: 1, disk: { freeBytes: 60 * GB }, linux: linux(41 * GB) };
+    renderComposer();
+    await screen.findByTestId("linux-disk-free");
+    feed = null;
+    await act(() => vi.advanceTimersByTimeAsync(4 * 60_000));
+    expect(screen.queryByTestId("linux-disk-free")).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByTestId("linux-disk-free")).toBeNull();
+    expect(screen.queryByTestId("mini-disk-free")).not.toBeNull();
   });
 });
 
