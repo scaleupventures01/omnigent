@@ -2,7 +2,7 @@
 
 This service reads `~/.claude/statusline-data.json` and serves it as JSON at `http://127.0.0.1:6789/statusline`. It allows CORS requests from `http://localhost:6767` so the omnigent SPA can fetch business metrics across origins.
 
-It also adds free disk space. The `linux` reading comes from a Linux server over SSH, read once a minute in the background, and is left out when the last good reading is more than 5 minutes old. Set `OMNI_STATUSLINE_LINUX_HOST` (`user@host`) in the launchd plist to turn it on. `linux-disk.mjs` lists the other `OMNI_STATUSLINE_LINUX_*` settings and must be installed beside `serve-statusline.mjs`.
+It also adds free disk space. The `linux` reading comes from a Linux server: `linux-record.sh` saves the server's record to `~/.claude/statusline-linux.json` once a minute, and the service leaves `linux` out when that record is more than 5 minutes old. Set `OMNI_LINUX_RECORD_HOST` (`user@host`) in `com.calvin.omni-linux-record.plist` to turn it on. `linux-disk.mjs` must be installed beside `serve-statusline.mjs`.
 
 The files in this directory are the source of truth. The running copies are installed in `~/Library/Application Support/omni-statusline/` and `~/Library/LaunchAgents/`.
 
