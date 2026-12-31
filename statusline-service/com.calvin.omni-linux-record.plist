@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.calvin.omni-linux-record</string>
+	<key>ProgramArguments</key><array><string>/bin/bash</string><string>/Users/niaopenclaw/omnigent-statusline/linux-record.sh</string></array>
+	<key>EnvironmentVariables</key><dict><key>HOME</key><string>/Users/niaopenclaw</string><key>OMNI_LINUX_RECORD_HOST</key><string></string></dict>
+	<key>RunAtLoad</key><true/>
+	<key>StartInterval</key><integer>60</integer>
+	<key>StandardOutPath</key><string>/Users/niaopenclaw/Library/Logs/omni-linux-record.log</string>
+	<key>StandardErrorPath</key><string>/Users/niaopenclaw/Library/Logs/omni-linux-record.log</string>
+</dict>
+</plist>
