@@ -29,6 +29,11 @@ export interface StatuslineData {
   disk?: {
     freeBytes?: number;
   };
+  /** Linux server disk, omitted by the server when it has no current reading. */
+  linux?: {
+    freeBytes?: number;
+    checkedAt?: string;
+  };
 }
 
 export function finiteStatusNumber(value: unknown): value is number {
@@ -119,6 +124,21 @@ export function rateLimitLeftDays(secondsLeft: number): string {
   if (secondsLeft <= 0) return "now";
   if (secondsLeft >= 86400) return `${Math.floor(secondsLeft / 86400)}d`;
   return `${Math.floor(secondsLeft / 3600)}h`;
+}
+
+const LINUX_DISK_MAX_AGE_MS = 5 * 60_000;
+
+/**
+ * Linux free bytes, or null when there is no current reading. The age is checked
+ * here too because the page keeps its last feed when the server stops answering.
+ */
+export function currentLinuxFreeBytes(data: StatuslineData | null, nowMs: number): number | null {
+  const freeBytes = data?.linux?.freeBytes;
+  const checkedAt = Date.parse(data?.linux?.checkedAt ?? "");
+  if (!finiteStatusNumber(freeBytes) || freeBytes < 0) return null;
+  // Written so an unreadable time (NaN) is also rejected.
+  if (!(nowMs - checkedAt <= LINUX_DISK_MAX_AGE_MS)) return null;
+  return freeBytes;
 }
 
 /** Free disk in decimal GB (as macOS reports it), rounded down: "4.9 GB", "29 GB". */
