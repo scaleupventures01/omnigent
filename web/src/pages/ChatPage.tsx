@@ -210,6 +210,7 @@ import { copyText } from "@/lib/clipboard";
 import { showToast } from "@/components/ui/toast";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import {
+  currentLinuxFreeBytes,
   finiteStatusNumber,
   formatFreeDisk,
   formatMoneyK,
@@ -4180,6 +4181,9 @@ function ComposerStatusLine({
     );
   });
 
+  // Red under 40 GB, the cleanup limit for that server.
+  const linuxFree = currentLinuxFreeBytes(statusline, now);
+
   // Same severity thresholds as the terminal status line: red >=90, yellow >=70.
   const rlUsedClass = (pct: number) =>
     pct >= 90 ? "text-red-400" : pct >= 70 ? "text-yellow-400" : undefined;
@@ -4236,6 +4240,19 @@ function ComposerStatusLine({
     diskSegments.some(Boolean) && (
       <span key="storage" className="inline-flex flex-none items-center gap-x-3">
         {diskSegments}
+      </span>
+    ),
+    linuxFree != null && (
+      <span
+        key="linux"
+        data-testid="linux-disk-free"
+        data-live
+        className={cn(
+          "flex-none whitespace-nowrap",
+          linuxFree < 40e9 ? "text-red-400" : "text-green-400",
+        )}
+      >
+        Linux {formatFreeDisk(linuxFree)} free
       </span>
     ),
   ];
