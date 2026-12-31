@@ -2,11 +2,13 @@ import { readFile, statfs } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { startLinuxDiskReader } from './linux-disk.mjs';
 
 const HOST = '127.0.0.1';
-const PORT = 6789;
+const PORT = Number(process.env.OMNI_STATUSLINE_PORT ?? 6789);
 const DATA_PATH = process.env.OMNI_STATUSLINE_DATA ?? path.join(homedir(), '.claude', 'statusline-data.json');
 const DISK_PATH = process.env.OMNI_STATUSLINE_DISK_PATH ?? homedir();
+const linuxDisk = startLinuxDiskReader(process.env, homedir());
 const ALLOWED_ORIGINS = new Set([
   'http://localhost:6767',
   'http://127.0.0.1:6767',
@@ -67,6 +69,7 @@ const server = createServer(async (request, response) => {
     const contents = await readFile(DATA_PATH, 'utf8');
     const data = JSON.parse(contents);
     data.disk = await readDisk();
+    data.linux = linuxDisk();
     response.writeHead(200, {
       ...headers,
       'Content-Type': 'application/json; charset=utf-8',
