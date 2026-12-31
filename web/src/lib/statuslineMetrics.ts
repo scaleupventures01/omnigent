@@ -29,6 +29,10 @@ export interface StatuslineData {
   disk?: {
     freeBytes?: number;
   };
+  /** External SSD, omitted when the volume is unavailable. */
+  ssd?: {
+    freeBytes?: number;
+  };
 }
 
 export function finiteStatusNumber(value: unknown): value is number {

@@ -4162,14 +4162,23 @@ function ComposerStatusLine({
           ? "text-yellow-400"
           : "text-green-400";
 
-  // Same floors as the Mini's disk cleanup: red under 5 GB, yellow under 30 GB.
-  const diskFree = statusline?.disk?.freeBytes;
-  const diskClass =
-    (diskFree ?? 0) < 5e9
+  // Use the Mini disk colors for both free-space readings.
+  const diskSegments = [
+    { id: "mini-disk-free", label: "Mini disk", freeBytes: statusline?.disk?.freeBytes },
+    { id: "ssd-disk-free", label: "SSD", freeBytes: statusline?.ssd?.freeBytes },
+  ].map(({ id, label, freeBytes }) => {
+    if (!finiteStatusNumber(freeBytes)) return null;
+    const color = freeBytes < 5e9
       ? "text-red-400"
-      : (diskFree ?? 0) < 30e9
+      : freeBytes < 30e9
         ? "text-yellow-400"
         : "text-green-400";
+    return (
+      <span key={id} data-testid={id} data-live className={cn("flex-none whitespace-nowrap", color)}>
+        {label} {formatFreeDisk(freeBytes)} free
+      </span>
+    );
+  });
 
   // Same severity thresholds as the terminal status line: red >=90, yellow >=70.
   const rlUsedClass = (pct: number) =>
@@ -4224,15 +4233,9 @@ function ComposerStatusLine({
       Cash {cashDisplay}
     </span>,
     ...providerSegments,
-    // data-live: read on every request, so it keeps its color when the row is stale.
-    finiteStatusNumber(diskFree) && (
-      <span
-        key="disk"
-        data-testid="mini-disk-free"
-        data-live
-        className={cn("flex-none whitespace-nowrap", diskClass)}
-      >
-        Mini disk {formatFreeDisk(diskFree)} free
+    diskSegments.some(Boolean) && (
+      <span key="storage" className="inline-flex flex-none items-center gap-x-3">
+        {diskSegments}
       </span>
     ),
   ];

@@ -542,6 +542,23 @@ describe("Mac mini free disk in the status line", () => {
     expect(disk).toHaveClass(color);
   });
 
+  it("shows SSD free space independently next to the Mini disk reading", async () => {
+    feed = { updated: 1, disk: { freeBytes: 60 * GB }, ssd: { freeBytes: 12 * GB } };
+    renderComposer();
+    const ssd = await screen.findByTestId("ssd-disk-free");
+    expect(ssd).toHaveTextContent("SSD 12 GB free");
+    expect(ssd).toHaveClass("text-yellow-400");
+    expect(ssd).toHaveAttribute("data-live");
+    expect(screen.getByTestId("mini-disk-free")).toHaveTextContent("Mini disk 60 GB free");
+  });
+
+  it("keeps the Mini disk reading when the SSD is unavailable", async () => {
+    feed = { updated: Date.now() / 1000, disk: { freeBytes: 60 * GB } };
+    renderComposer();
+    await screen.findByTestId("mini-disk-free");
+    expect(screen.queryByTestId("ssd-disk-free")).toBeNull();
+  });
+
   // A full disk also stops the cash refresh from writing, so the warning must
   // not be greyed out along with the stale business numbers.
   it("keeps its warning color when the business numbers are stale", async () => {
